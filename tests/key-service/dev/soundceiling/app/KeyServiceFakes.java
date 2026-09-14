@@ -34,14 +34,17 @@ final class UserVolumeControl {
  static boolean paused() { return pause; }
 }
 final class UserVolumeOverlay {
- static int shows,hides;
+ static int shows,hides,boundsReceived; static boolean visible;
  UserVolumeOverlay(Context c) {}
- void show(boolean explicit) { shows++; }
- void hide() { hides++; }
- void setNativeBounds(UserVolumeOverlayPlacement.Box b) {}
+ void show(boolean explicit) { shows++; visible=true; }
+ void hide() { hides++; visible=false; }
+ boolean isVisible() { return visible; }
+ void setNativeBounds(UserVolumeOverlayPlacement.Box b, boolean precise) { if(b!=null)boundsReceived++; }
 }
 final class SystemVolumePanelProbe {
- SystemVolumePanelProbe(Context c, Consumer<UserVolumeOverlayPlacement.Box> result) {}
- void inspect(android.view.accessibility.AccessibilityEvent e) {}
+ static int inspections; static Consumer<VolumePanelGeometry.Result> callback;
+ SystemVolumePanelProbe(Context c, Consumer<VolumePanelGeometry.Result> result) { callback=result; }
+ void inspect(android.view.accessibility.AccessibilityEvent e) { inspections++; }
+ void inspectCurrentWindow() { inspections++; }
  void cancel() {} void close() {}
 }

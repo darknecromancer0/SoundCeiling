@@ -1,4 +1,25 @@
-# Sound Ceiling for Android - v0.11.5
+# Sound Ceiling for Android - v0.11.6
+
+The latest v0.11.5 Samsung test confirms improvement, but still contains Media 3→4→3
+reversals within 95–156 ms and own capsules above the native panel.
+
+- Recovery now releases the recent loud-level estimate continuously. If an applied upward step
+  is quickly reversed, later recovery becomes more conservative. Immediate loud reductions remain;
+  sustained quiet and a new user target still recover. No settings or saved profiles are replaced.
+- Native geometry is measured again after opening animation. Padded window/container frames cannot
+  replace the actual pill dimensions. A manually opened panel also aligns after Stop, with hardware
+  key filtering still off. Logs now include the overlay's actual on-screen rectangle.
+- Own-target-only keys, zero mute/pause, explicit Pause, compact/expanded controls, two-second idle
+  dismissal and five seconds after interaction are retained.
+
+Ordinary Media remains reactive and has integer vendor steps. This reduces repeated recovery
+reversals; it cannot predict unseen transients or create fractional Samsung Media steps. Shadow
+is diagnostic; Relay remains optional and has no new physical test evidence. Technical field work
+continues before product 1.0.
+
+Evidence and next phone check: [v0.11.6 field audit](docs/field-tests/2026-09-14-v0116-recovery-panel-audit.md).
+
+## v0.11.5 target-only keys and geometry (historical field build)
 
 The September 12 Samsung log showed that Down still paused ordinary normalization above the
 user's chosen zero, native panel geometry was unavailable, and upward recovery could be armed

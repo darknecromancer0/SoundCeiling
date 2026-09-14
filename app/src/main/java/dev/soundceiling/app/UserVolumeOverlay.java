@@ -33,11 +33,23 @@ final class UserVolumeOverlay {
     private UserVolumeCard expandedCard;
     private WindowManager.LayoutParams windowParams;
     private UserVolumeOverlayPlacement.Box nativeBounds;
+    private boolean nativePrecise;
     private int nativeScreenWidth, nativeScreenHeight;
     private int placedScreenWidth, placedScreenHeight;
     private long suppressPassiveUntilMs;
     private boolean pendingNativePlacement;
     private final Runnable dismiss = this::dismissIfIdle;
+    private final Runnable reportPlacement = () -> {
+        if (root == null || windowParams == null) return;
+        int[] actual = new int[2];
+        root.getLocationOnScreen(actual);
+        UserVolumeOverlayPlacement.Box placed = new UserVolumeOverlayPlacement.Box(actual[0], actual[1],
+                actual[0] + root.getWidth(), actual[1] + root.getHeight());
+        String requested = windowParams.x + "," + windowParams.y + "," + windowParams.width + "," + windowParams.height;
+        DiagnosticLog.transition("user_volume_overlay_placement", placed + ":" + requested + ':' + nativeBounds,
+                "actual=" + placed + " requestedXYWH=" + requested + " native=" + nativeBounds
+                        + " precise=" + nativePrecise + " expanded=" + (expandedCard != null));
+    };
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             if (root == null) return;
@@ -89,6 +101,7 @@ final class UserVolumeOverlay {
                 windows.addView(next, windowParams);
                 root = next;
                 main.post(refresh);
+                schedulePlacementReport();
                 DiagnosticLog.event("user_volume_overlay", "state=shown presentation=capsules bounds=" + box);
             } catch (RuntimeException error) {
                 capsules = null;
@@ -104,12 +117,21 @@ final class UserVolumeOverlay {
         scheduleDismiss();
     }
 
-    void setNativeBounds(UserVolumeOverlayPlacement.Box bounds) {
+    boolean isVisible() { return root != null; }
+
+    void setNativeBounds(UserVolumeOverlayPlacement.Box bounds, boolean precise) {
         if (bounds == null) return;
         DisplayMetrics metrics = screenMetrics();
         if (!UserVolumeOverlayPlacement.validNative(metrics.widthPixels, metrics.heightPixels,
                 metrics.density, bounds)) return;
+        if (nativeScreenWidth != metrics.widthPixels || nativeScreenHeight != metrics.heightPixels) {
+            nativeBounds = null; nativePrecise = false;
+        }
+        // A later source-less announcement must not replace a measured pill with
+        // the surrounding window frame. Fresh nodes can still move the anchor.
+        if (!precise && nativePrecise) return;
         nativeBounds = bounds;
+        nativePrecise = precise;
         nativeScreenWidth = metrics.widthPixels;
         nativeScreenHeight = metrics.heightPixels;
         // A late native query must not move a slider under a stationary finger.
@@ -125,6 +147,7 @@ final class UserVolumeOverlay {
     void hide() {
         main.removeCallbacks(dismiss);
         main.removeCallbacks(refresh);
+        main.removeCallbacks(reportPlacement);
         policy.hide();
         pendingNativePlacement = false;
         OverlayRoot current = root;
@@ -243,6 +266,7 @@ final class UserVolumeOverlay {
         placedScreenHeight = metrics.heightPixels;
         if (nativeScreenWidth != metrics.widthPixels || nativeScreenHeight != metrics.heightPixels) {
             nativeBounds = null;
+            nativePrecise = false;
         }
         return expanded ? UserVolumeOverlayPlacement.expanded(metrics.widthPixels,
                 metrics.heightPixels, metrics.density, nativeBounds)
@@ -261,8 +285,13 @@ final class UserVolumeOverlay {
             params.height = box.height();
             capsules.setLayoutParams(params);
         }
-        try { windows.updateViewLayout(root, windowParams); }
+        try { windows.updateViewLayout(root, windowParams); schedulePlacementReport(); }
         catch (RuntimeException error) { hide(); }
+    }
+
+    private void schedulePlacementReport() {
+        main.removeCallbacks(reportPlacement);
+        main.postDelayed(reportPlacement, 80L);
     }
 
     private void ensureReadableText(View view) {

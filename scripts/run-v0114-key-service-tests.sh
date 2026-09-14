@@ -10,3 +10,4 @@ javac -Xlint:all,-auxiliaryclass -Werror -sourcepath "$ROOT/app/src/main/java" -
   "$PKG/UserVolumeUiPolicy.java" "$PKG/RelayVolumePolicy.java" "$PKG/VolumeKeySafetyPolicy.java" \
   "$PKG/MediaAutoVolumeAuthority.java" "$PKG/UserVolumeOverlayPlacement.java"
 java -cp "$OUT" dev.soundceiling.app.V0114KeyServiceBridgeTest
+java -cp "$OUT" dev.soundceiling.app.V0116ManualPanelBridgeTest

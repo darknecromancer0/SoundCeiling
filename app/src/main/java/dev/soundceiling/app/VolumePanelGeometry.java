@@ -22,6 +22,7 @@ final class VolumePanelGeometry {
         final UserVolumeOverlayPlacement.Box bounds;
         final String reason;
         Result(UserVolumeOverlayPlacement.Box bounds, String reason) { this.bounds = bounds; this.reason = reason; }
+        boolean precise() { return "event_nodes".equals(reason) || "window_nodes".equals(reason); }
     }
     private final int screenWidth, screenHeight;
     private final float density;
@@ -59,7 +60,9 @@ final class VolumePanelGeometry {
                 boolean systemRoot = root != null && systemUi(root);
                 UserVolumeOverlayPlacement.Box nodes = scan(root);
                 if (nodes != null) return new Result(nodes, "window_nodes");
-                if (valid(bounds) && (eventMatch || titled || systemRoot)) {
+                // Samsung's 74 dp touch window includes padding around a 36 dp pill.
+                // It can identify the window to inspect, but is not a capsule size.
+                if (capsule(bounds) && (eventMatch || titled || systemRoot)) {
                     return new Result(bounds, "window_bounds");
                 }
                 // An unrelated narrow system overlay must not prevent finding VolumeDialog.
@@ -92,7 +95,7 @@ final class VolumePanelGeometry {
                     String id = node.resourceId();
                     id = id == null ? "" : id.toLowerCase(Locale.ROOT);
                     String type = String.valueOf(node.className());
-                    if ((id.contains("volume") || type.contains("SeekBar")) && valid(box)) {
+                    if ((id.contains("volume") || type.contains("SeekBar")) && capsule(box)) {
                         int score = Math.round(box.height() / density)
                                 + (id.contains("media") || id.contains("music") ? 500 : 0)
                                 + (type.contains("SeekBar") ? 100 : 0);
@@ -101,7 +104,7 @@ final class VolumePanelGeometry {
                             try {
                                 if (systemUi(parent)) {
                                     UserVolumeOverlayPlacement.Box outer = parent.bounds();
-                                    if (valid(outer) && outer.width() <= box.width() * 1.35f
+                                    if (capsule(outer) && outer.width() <= box.width() * 1.35f
                                             && outer.left <= box.left && outer.right >= box.right
                                             && outer.top <= box.top && outer.bottom >= box.bottom) box = outer;
                                 }
@@ -128,6 +131,9 @@ final class VolumePanelGeometry {
     }
     private boolean valid(UserVolumeOverlayPlacement.Box box) {
         return UserVolumeOverlayPlacement.validNative(screenWidth, screenHeight, density, box);
+    }
+    private boolean capsule(UserVolumeOverlayPlacement.Box box) {
+        return valid(box) && box.width() <= Math.round(48 * density);
     }
     private boolean alive() { return active.getAsBoolean() && clock.getAsLong() < deadline; }
     private static boolean systemUi(Node node) { return "com.android.systemui".equals(node.packageName()); }

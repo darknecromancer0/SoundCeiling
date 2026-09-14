@@ -19,6 +19,13 @@ final class IndependentMediaController {
     private final long[] recentBuckets = new long[16];
     private final float[] recentPeaks = new float[16];
     private boolean recentInitialized;
+    private float releaseLevel = Float.NaN;
+    private long releaseUpdatedMs;
+    private int recoveryPenalty;
+    private int lastRaisedIndex;
+    private long lastRaisedAt = -1L;
+    private long recoveryObservedMs;
+    private long recoveryObservedAt;
 
     Decision update(long now, int current, int maximum, float target,
             float loudness, float peak,
@@ -53,6 +60,15 @@ final class IndependentMediaController {
             return hold(current, "user_volume_waiting_audio");
         }
         if (current <= curve.minIndex()) return hold(current, "user_volume_muted");
+        if (lastRaisedAt >= 0L) {
+            if (current == lastRaisedIndex) {
+                recoveryObservedMs += Math.max(0L, Math.min(250L, now - recoveryObservedAt));
+                if (recoveryObservedMs >= 5_000L) {
+                    recoveryPenalty = 0; lastRaisedAt = -1L;
+                }
+            }
+            recoveryObservedAt = now;
+        }
         // Dwell tracks the fixed user target above, never this audio-dependent partial goal.
         float goal = settings.effectiveTargetDb(target, loudness, referenceDb, maximumTargetDb);
         if (!Float.isFinite(goal)) return hold(current, "user_volume_learning");
@@ -61,7 +77,7 @@ final class IndependentMediaController {
         boolean peakViolation = peak + curve.gainDbForIndex(current) > peakCeiling;
         float attack = Float.isFinite(attackLoudness) ? Math.max(loudness, attackLoudness) : loudness;
         float attackGoal = settings.effectiveTargetDb(target, attack, referenceDb, maximumTargetDb);
-        float recentAttack = Float.isFinite(attackLoudness) ? rememberAttack(now, attack) : Float.NaN;
+        float recentAttack = Float.isFinite(attackLoudness) ? rememberAttack(now, attack, settings) : Float.NaN;
         if (attack + curve.gainDbForIndex(current) - attackGoal >= settings.fastThresholdDb || peakViolation) {
             int best = current;
             float error = peakViolation ? Float.POSITIVE_INFINITY
@@ -73,6 +89,7 @@ final class IndependentMediaController {
             }
             if (peakViolation && best == current) best = curve.minIndex() + 1;
             if (best < current) {
+                noteReduction(now, current);
                 clearDwell();
                 raiseNotBeforeMs = now + settings.holdMs;
                 return new Decision(best, true, "user_volume_fast_down");
@@ -83,6 +100,7 @@ final class IndependentMediaController {
             float lowerError = Math.abs(attack + curve.gainDbForIndex(current - 1) - attackGoal);
             if (attackOutput - attackGoal > settings.toleranceDb
                     && Math.abs(attackOutput - attackGoal) - lowerError > .75f) {
+                noteReduction(now, current);
                 clearDwell();
                 raiseNotBeforeMs = now + settings.holdMs;
                 return new Decision(current - 1, true, "user_volume_attack_down");
@@ -124,11 +142,17 @@ final class IndependentMediaController {
         if (now - since < dwell) return new Decision(current, false,
                 wantedDirection < 0 ? "user_volume_down_dwell" : "user_volume_up_dwell");
         clearDwell();
-        if (wantedDirection < 0) raiseNotBeforeMs = now + settings.holdMs;
+        if (wantedDirection < 0) {
+            noteReduction(now, current);
+            raiseNotBeforeMs = now + settings.holdMs;
+        } else {
+            lastRaisedIndex = next; lastRaisedAt = now;
+            recoveryObservedMs = 0L; recoveryObservedAt = now;
+        }
         return new Decision(next, true, wantedDirection < 0 ? "user_volume_loud_down" : "user_volume_quiet_up");
     }
 
-    private float rememberAttack(long now, float value) {
+    private float rememberAttack(long now, float value, IndependentVolumeSettings settings) {
         if (!recentInitialized) {
             java.util.Arrays.fill(recentBuckets, Long.MIN_VALUE);
             recentInitialized = true;
@@ -143,10 +167,33 @@ final class IndependentMediaController {
                 peak = Math.max(peak, recentPeaks[i]);
             }
         }
-        return peak;
+        // A bucket expiring is not evidence that the sound suddenly became quiet.
+        // Keep the immediate attack, then release continuously at at most 6 dB/s.
+        // Slower recovery/hold settings also slow this release. Missing PCM time is
+        // not counted as a long quiet passage; a new target resets the envelope.
+        float rate = 6000f / Math.max(1000L, 3L * settings.upwardMs + settings.holdMs);
+        rate /= 1 << recoveryPenalty;
+        long elapsed = Math.max(0L, Math.min(250L, now - releaseUpdatedMs));
+        releaseLevel = Float.isFinite(releaseLevel)
+                ? Math.max(peak, releaseLevel - rate * elapsed / 1000f) : peak;
+        releaseUpdatedMs = now;
+        return releaseLevel;
     }
 
-    void reset() { clearDwell(); raiseNotBeforeMs = 0L; recentInitialized = false; }
+    private void noteReduction(long now, int current) {
+        // Learn only when the previous upward command reached the observed Media
+        // step and had to be reversed quickly. A rejected write cannot train this.
+        if (lastRaisedAt >= 0L && now >= lastRaisedAt && now - lastRaisedAt <= 700L
+                && current == lastRaisedIndex) recoveryPenalty = Math.min(2, recoveryPenalty + 1);
+        lastRaisedAt = -1L;
+        recoveryObservedMs = 0L;
+    }
+
+    void reset() {
+        clearDwell(); raiseNotBeforeMs = 0L; recentInitialized = false;
+        releaseLevel = Float.NaN; releaseUpdatedMs = 0L;
+        recoveryPenalty = 0; lastRaisedAt = -1L; recoveryObservedMs = 0L;
+    }
     private void clearDwell() { direction = 0; since = -1L; }
     private Decision hold(int current, String why) { clearDwell(); return new Decision(current, false, why); }
 }

@@ -32,9 +32,9 @@ public final class VolumeKeySafetyService extends AccessibilityService {
         userVolumeOverlay = new UserVolumeOverlay(this);
         connectedService = this;
         if (panelProbe != null) panelProbe.close();
-        panelProbe = new SystemVolumePanelProbe(this, bounds -> {
-            if (UserVolumeControl.ownsMedia() && userVolumeOverlay != null) {
-                userVolumeOverlay.setNativeBounds(bounds);
+        panelProbe = new SystemVolumePanelProbe(this, found -> {
+            if (wantsPanelGeometry()) {
+                userVolumeOverlay.setNativeBounds(found.bounds, found.precise());
             }
         });
         AccessibilityServiceInfo info = getServiceInfo();
@@ -146,6 +146,9 @@ public final class VolumeKeySafetyService extends AccessibilityService {
             }
         }
         if (userVolumeOverlay != null) userVolumeOverlay.show(showNative);
+        // The first native announcement may have no source or arrive before layout.
+        // A bounded window-only query also covers manual Show while the engine is off.
+        if (showNative && wantsPanelGeometry() && panelProbe != null) panelProbe.inspectCurrentWindow();
     }
 
     private boolean handleRelayKey(AudioManager manager, KeyEvent event,
@@ -244,18 +247,24 @@ public final class VolumeKeySafetyService extends AccessibilityService {
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || !UserVolumeControl.ownsMedia()) return;
+        if (event == null || !wantsPanelGeometry()) return;
         if (UserVolumeUiPolicy.isVolumeWindow(event.getEventType(), event.getPackageName(),
                 event.getClassName(), event.getContentDescription(), event.getText())) {
-            showOwnPanel(false);
+            if (UserVolumeControl.ownsMedia()) showOwnPanel(false);
             // Inspect the SystemUI event and its volume window on a background worker.
             // Window metadata can identify VolumeDialog when the event has no source node.
             if (panelProbe != null) panelProbe.inspect(event);
         }
     }
 
+    private boolean wantsPanelGeometry() {
+        return userVolumeOverlay != null
+                && (UserVolumeControl.ownsMedia() || userVolumeOverlay.isVisible());
+    }
+
     @Override public void onInterrupt() {
         StrictSafetyState.setKeyFilterCapable(false);
+        if (panelProbe != null) panelProbe.cancel();
         if (userVolumeOverlay != null) userVolumeOverlay.hide();
         DiagnosticLog.event("strict_safety_accessibility", "state=interrupted");
     }
