@@ -21,7 +21,13 @@ final class IndependentMediaController {
     private boolean recentInitialized;
     private float releaseLevel = Float.NaN;
     private long releaseUpdatedMs;
-    private int recoveryPenalty;
+    private long minimumQuietMs;
+    private int minimumQuietIndex;
+    private long[] quietEvidenceMs = new long[0];
+    private long quietUpdatedAt = -1L;
+    private long lastRaisedQuietMs;
+    private long evidenceClockMs;
+    private long lastRaisedEvidenceClockMs;
     private int lastRaisedIndex;
     private long lastRaisedAt = -1L;
     private long recoveryObservedMs;
@@ -57,14 +63,15 @@ final class IndependentMediaController {
         if (Float.compare(previousTarget, target) != 0) reset();
         previousTarget = target;
         if (!active || !Float.isFinite(loudness) || !Float.isFinite(peak) || peak <= -80f) {
+            java.util.Arrays.fill(quietEvidenceMs, 0L); quietUpdatedAt = -1L;
             return hold(current, "user_volume_waiting_audio");
         }
         if (current <= curve.minIndex()) return hold(current, "user_volume_muted");
         if (lastRaisedAt >= 0L) {
-            if (current == lastRaisedIndex) {
+            if (current == lastRaisedIndex && current >= minimumQuietIndex) {
                 recoveryObservedMs += Math.max(0L, Math.min(250L, now - recoveryObservedAt));
                 if (recoveryObservedMs >= 5_000L) {
-                    recoveryPenalty = 0; lastRaisedAt = -1L;
+                    minimumQuietMs = 0L; minimumQuietIndex = 0; lastRaisedAt = -1L;
                 }
             }
             recoveryObservedAt = now;
@@ -78,6 +85,27 @@ final class IndependentMediaController {
         float attack = Float.isFinite(attackLoudness) ? Math.max(loudness, attackLoudness) : loudness;
         float attackGoal = settings.effectiveTargetDb(target, attack, referenceDb, maximumTargetDb);
         float recentAttack = Float.isFinite(attackLoudness) ? rememberAttack(now, attack, settings) : Float.NaN;
+        if (Float.isFinite(attackLoudness)) {
+            if (quietEvidenceMs.length != curve.maxIndex() + 1) quietEvidenceMs = new long[curve.maxIndex() + 1];
+            long elapsed = quietUpdatedAt < 0L ? 0L : Math.max(0L, Math.min(250L, now - quietUpdatedAt));
+            evidenceClockMs += elapsed;
+            // Evidence that permits one small raise does not permit every later
+            // step. Qualify each possible destination against the same PCM blocks.
+            for (int candidate = curve.minIndex() + 1; candidate <= curve.maxIndex(); candidate++) {
+                // Leave hysteresis below the reduction threshold: a beat landing
+                // across different capture blocks is not evidence of a quiet gap.
+                float candidateOutput = attack + curve.gainDbForIndex(candidate);
+                float lowerError = Math.abs(attack + curve.gainDbForIndex(candidate - 1) - attackGoal);
+                // A coarse step can exceed tolerance while still being the closest
+                // possible level. Do not permanently disqualify that destination.
+                boolean threatened = (candidate > curve.minIndex() + 1
+                        && candidateOutput > attackGoal + Math.max(0f, settings.toleranceDb - .75f)
+                        && Math.abs(candidateOutput - attackGoal) + .75f >= lowerError)
+                        || peak + curve.gainDbForIndex(candidate) > peakCeiling;
+                quietEvidenceMs[candidate] = threatened ? 0L : Math.min(4000L, quietEvidenceMs[candidate] + elapsed);
+            }
+            quietUpdatedAt = now;
+        }
         if (attack + curve.gainDbForIndex(current) - attackGoal >= settings.fastThresholdDb || peakViolation) {
             int best = current;
             float error = peakViolation ? Float.POSITIVE_INFINITY
@@ -122,9 +150,15 @@ final class IndependentMediaController {
         if (wantedDirection > 0 && now < raiseNotBeforeMs) {
             return hold(current, "user_volume_attack_hold");
         }
+        if (wantedDirection > 0 && Float.isFinite(attackLoudness) && quietEvidenceMs[next] < minimumQuietMs) {
+            return hold(current, "user_volume_recovery_stability");
+        }
         if (wantedDirection > 0 && Float.isFinite(recentAttack)) {
             float recentGoal = settings.effectiveTargetDb(target, recentAttack, referenceDb, maximumTargetDb);
-            if (recentAttack + curve.gainDbForIndex(next) > recentGoal + settings.toleranceDb) {
+            float recentOutput = recentAttack + curve.gainDbForIndex(next);
+            if (recentOutput > recentGoal + settings.toleranceDb
+                    && Math.abs(recentOutput - recentGoal)
+                    >= Math.abs(recentAttack + curve.gainDbForIndex(current) - recentGoal)) {
                 return hold(current, "user_volume_recovery_stability");
             }
         }
@@ -147,6 +181,8 @@ final class IndependentMediaController {
             raiseNotBeforeMs = now + settings.holdMs;
         } else {
             lastRaisedIndex = next; lastRaisedAt = now;
+            lastRaisedQuietMs = Float.isFinite(attackLoudness) ? quietEvidenceMs[next] : 0L;
+            lastRaisedEvidenceClockMs = evidenceClockMs;
             recoveryObservedMs = 0L; recoveryObservedAt = now;
         }
         return new Decision(next, true, wantedDirection < 0 ? "user_volume_loud_down" : "user_volume_quiet_up");
@@ -172,7 +208,6 @@ final class IndependentMediaController {
         // Slower recovery/hold settings also slow this release. Missing PCM time is
         // not counted as a long quiet passage; a new target resets the envelope.
         float rate = 6000f / Math.max(1000L, 3L * settings.upwardMs + settings.holdMs);
-        rate /= 1 << recoveryPenalty;
         long elapsed = Math.max(0L, Math.min(250L, now - releaseUpdatedMs));
         releaseLevel = Float.isFinite(releaseLevel)
                 ? Math.max(peak, releaseLevel - rate * elapsed / 1000f) : peak;
@@ -183,8 +218,15 @@ final class IndependentMediaController {
     private void noteReduction(long now, int current) {
         // Learn only when the previous upward command reached the observed Media
         // step and had to be reversed quickly. A rejected write cannot train this.
-        if (lastRaisedAt >= 0L && now >= lastRaisedAt && now - lastRaisedAt <= 700L
-                && current == lastRaisedIndex) recoveryPenalty = Math.min(2, recoveryPenalty + 1);
+        if (lastRaisedAt >= 0L && now >= lastRaisedAt && now - lastRaisedAt <= 4000L
+                && current == lastRaisedIndex) {
+            // Learn the false quiet interval, not a fixed release-rate penalty. The
+            // next loud beat refreshes quiet evidence even while the lower step holds.
+            minimumQuietMs = Math.min(4000L, Math.max(minimumQuietMs,
+                    lastRaisedQuietMs + evidenceClockMs - lastRaisedEvidenceClockMs + 250L));
+            // A stable lower step cannot clear evidence against a higher one.
+            minimumQuietIndex = Math.max(minimumQuietIndex, lastRaisedIndex);
+        }
         lastRaisedAt = -1L;
         recoveryObservedMs = 0L;
     }
@@ -192,7 +234,10 @@ final class IndependentMediaController {
     void reset() {
         clearDwell(); raiseNotBeforeMs = 0L; recentInitialized = false;
         releaseLevel = Float.NaN; releaseUpdatedMs = 0L;
-        recoveryPenalty = 0; lastRaisedAt = -1L; recoveryObservedMs = 0L;
+        minimumQuietMs = 0L; minimumQuietIndex = 0;
+        java.util.Arrays.fill(quietEvidenceMs, 0L); quietUpdatedAt = -1L;
+        evidenceClockMs = 0L; lastRaisedEvidenceClockMs = 0L;
+        lastRaisedQuietMs = 0L; lastRaisedAt = -1L; recoveryObservedMs = 0L;
     }
     private void clearDwell() { direction = 0; since = -1L; }
     private Decision hold(int current, String why) { clearDwell(); return new Decision(current, false, why); }

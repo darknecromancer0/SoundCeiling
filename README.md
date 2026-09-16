@@ -1,4 +1,27 @@
-# Sound Ceiling for Android - v0.11.6
+# Sound Ceiling for Android - v0.11.7
+
+The September 15 v0.11.6 Samsung test confirms improved operation and aligned capsules.
+Five remaining quick upward/downward reversals occur within 25–386 ms. The user's
+metronome proposal now has a reproducible PCM lab using the production meter and controller.
+
+- Failed applied raises teach the controller how much continuous quieter audio to require
+  before recovering. Each candidate Media step qualifies separately; a safe lower step
+  cannot clear the restraint on a failed higher step.
+- A small recovery margin handles beats straddling capture blocks. Safe nearest coarse
+  steps remain eligible. Immediate reductions and the existing peak ceiling remain.
+- Learning is bounded to four seconds of valid quieter evidence; missing audio does not
+  become quiet evidence. Sustained successful recovery and explicit target/session resets
+  clear the restraint. Saved Advanced settings and own-target-only keys are unchanged.
+- The lab sweeps every integer tempo from 20 to 300 BPM, 29 target positions, four pulse
+  types and two input scales, then tests ramps, selected bad/good tempo switches and timing jitter.
+
+These are offline controller measurements, with an immediate modeled Media acknowledgement,
+not a Samsung listening or latency test. Ordinary Media still has integer vendor steps and
+cannot anticipate an unseen transient. Shadow remains diagnostic; Relay remains optional.
+
+Method, measurements and phone check: [v0.11.7 metronome audit](docs/field-tests/2026-09-16-v0117-metronome-audit.md).
+
+## v0.11.6 recovery and panel alignment (historical field build)
 
 The latest v0.11.5 Samsung test confirms improvement, but still contains Media 3→4→3
 reversals within 95–156 ms and own capsules above the native panel.
