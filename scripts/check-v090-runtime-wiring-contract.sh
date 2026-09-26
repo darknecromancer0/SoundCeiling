@@ -79,7 +79,7 @@ if 'shadowBuffer' not in loop:
     raise SystemExit('capture loop must own a reusable shadow buffer')
 
 for start, end, label in (
-        ('    private void resetAfterCaptureRebind()',
+        ('    private void resetAfterCaptureRebind(',
          '    private void publishCaptureRebindUnavailable()', 'capture replacement'),
         ('    private void refreshRoute(boolean force)',
          '    private DeviceProfileV2 currentDeviceProfileV2()', 'route change'),

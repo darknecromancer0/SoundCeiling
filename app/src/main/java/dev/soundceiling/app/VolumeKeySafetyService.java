@@ -19,6 +19,18 @@ public final class VolumeKeySafetyService extends AccessibilityService {
     private final Runnable showFromKey = () -> {
         if (UserVolumeControl.ownsMedia()) showOwnPanel(true);
     };
+    private final Runnable debugHeartbeat = new Runnable() {
+        @Override public void run() {
+            if (!UserVolumeControl.ownsMedia() || userVolumeOverlay == null
+                    || !userVolumeOverlay.debugPinned()) {
+                if (userVolumeOverlay != null) userVolumeOverlay.setDebugPinned(false);
+                return;
+            }
+            // ADJUST_SAME only requests visibility; never replay a cached index.
+            showOwnPanel(true);
+            if (userVolumeOverlay.debugPinned()) main.postDelayed(this, 1000L);
+        }
+    };
     private SystemVolumePanelProbe panelProbe;
     private boolean filterArmed;
     private AudioManager audio;
@@ -65,6 +77,7 @@ public final class VolumeKeySafetyService extends AccessibilityService {
         boolean wanted = StrictSafetyState.keyGateActive();
         if (!wanted) {
             main.removeCallbacks(showFromKey);
+            main.removeCallbacks(debugHeartbeat);
             if (panelProbe != null) panelProbe.cancel();
             if (userVolumeOverlay != null) userVolumeOverlay.hide();
         }
@@ -149,6 +162,25 @@ public final class VolumeKeySafetyService extends AccessibilityService {
         // The first native announcement may have no source or arrive before layout.
         // A bounded window-only query also covers manual Show while the engine is off.
         if (showNative && wantsPanelGeometry() && panelProbe != null) panelProbe.inspectCurrentWindow();
+    }
+
+    static boolean debugPanelsPinned() {
+        VolumeKeySafetyService service = connectedService;
+        return service != null && service.userVolumeOverlay != null
+                && service.userVolumeOverlay.debugPinned();
+    }
+
+    static boolean setDebugPanelsPinned(boolean enabled) {
+        VolumeKeySafetyService service = connectedService;
+        if (service == null || service.userVolumeOverlay == null
+                || (enabled && !UserVolumeControl.ownsMedia())) return false;
+        service.main.removeCallbacks(service.debugHeartbeat);
+        if (enabled) service.showOwnPanel(true);
+        service.userVolumeOverlay.setDebugPinned(enabled);
+        if (service.userVolumeOverlay.debugPinned())
+            service.main.postDelayed(service.debugHeartbeat, 1000L);
+        DiagnosticLog.event("debug_volume_panels", "pinned=" + service.userVolumeOverlay.debugPinned());
+        return !enabled || service.userVolumeOverlay.debugPinned();
     }
 
     private boolean handleRelayKey(AudioManager manager, KeyEvent event,
@@ -263,6 +295,7 @@ public final class VolumeKeySafetyService extends AccessibilityService {
     }
 
     @Override public void onInterrupt() {
+        main.removeCallbacks(debugHeartbeat);
         StrictSafetyState.setKeyFilterCapable(false);
         if (panelProbe != null) panelProbe.cancel();
         if (userVolumeOverlay != null) userVolumeOverlay.hide();

@@ -6,6 +6,10 @@ public final class AudioManager {
  public int getStreamMinVolume(int stream) { reads++; return 0; }
  public int getStreamMaxVolume(int stream) { reads++; return 15; }
  public void setStreamVolume(int stream,int index,int flags) { writes++; lastStream=stream; if(stream==3)media=index; else accessibility=index; }
- public void adjustStreamVolume(int stream,int direction,int flags) { adjusts++; }
+ public void adjustStreamVolume(int stream,int direction,int flags) {
+  if(stream!=STREAM_MUSIC || direction!=ADJUST_SAME || flags!=FLAG_SHOW_UI)
+   throw new AssertionError("panel visibility must not change volume");
+  adjusts++;
+ }
  public void resetCalls() { reads=0; writes=0; adjusts=0; }
 }

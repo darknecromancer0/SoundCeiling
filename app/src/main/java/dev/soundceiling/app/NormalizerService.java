@@ -79,6 +79,7 @@ public class NormalizerService extends Service {
     private AudioManager audio;
     private MediaProjection projection;
     private volatile PcmCaptureBackend pcmCapture;
+    private int lastIndependentCaptureUid = PcmCaptureRequest.NO_TARGET_UID;
     private HybridRuntimeResolver hybridRuntime;
     private HybridRuntimeResolver.Snapshot hybridSnapshot;
     private SystemStreamController systemStreams;
@@ -199,8 +200,9 @@ public class NormalizerService extends Service {
             sessionGate.runIfCurrent(sessionGate.current(), () -> {
                 if (ACTION_RESUME.equals(action)) {
                     if (!UserVolumeControl.ownsMedia()) return;
-                    userVolumeActions.apply(UserVolumeControl.nominalIndex(this, controlCurve),
-                            false, true, SystemClock.elapsedRealtime());
+                    UserVolumeControl.resumeByUser(this);
+                    UserVolumeControl.applyLatestTarget(this, controlCurve, userVolumeActions,
+                            SystemClock.elapsedRealtime());
                 } else {
                     StrictSafetyState.mediaAutomation().pause("media_auto_paused_by_user");
                 }
@@ -274,6 +276,7 @@ public class NormalizerService extends Service {
                 && intent.getBooleanExtra(EXTRA_RELAY_REQUESTED, false);
         UserVolumeControl.setEngineActive(!fastOnlyMode);
         userVolumeTarget.reset();
+        lastIndependentCaptureUid = PcmCaptureRequest.NO_TARGET_UID;
         refreshControlSettings(SystemClock.elapsedRealtime(), true);
         hybridRuntime.newEpoch();
         resetPcmShadowState("service_epoch", true);
@@ -342,6 +345,7 @@ public class NormalizerService extends Service {
             }, null);
             PcmCaptureRequest request = hybridRuntime.prepareCaptureRequest();
             pcmCapture = PcmCaptureBackend.open(projection, request);
+            lastIndependentCaptureUid = request.targetUid;
             captureGeneration = nextGeneration(captureGeneration);
             backendStatus = new AudioBackendStatus(AudioBackendStatus.Tier.PLAYBACK_CAPTURE, true,
                     request.targeted() ? "targeted_uid_pcm" : "mixed_pcm_downward_only");
@@ -791,7 +795,7 @@ public class NormalizerService extends Service {
                                 liveCaptureReference.mode(), outputMix.peakDbfs,
                                 outputMix.rmsDbfs, outputMixEvidence));
             }
-            int policyMaxIndex = UserVolumeControl.ownsMedia() ? controlCurve.maxIndex()
+            int policyMaxIndex = UserVolumeControl.ownsMedia() ? UserVolumeControl.maximumIndex(this, controlCurve)
                     : controlCurve.capIndexFromPercent(hybridSnapshot.policy.maxMediaPercent);
             long volumeRevision = UserVolumeControl.revision();
             ControlCommand command = coordinateFrame(now, current, levels,
@@ -879,7 +883,7 @@ public class NormalizerService extends Service {
                 pcmCapture = null;
                 captureGeneration = nextGeneration(captureGeneration);
             }
-            resetAfterCaptureRebind();
+            resetAfterCaptureRebind(false, now);
             DiagnosticLog.event("capture_rebind", "action=CLOSE reason=" + decision.reason);
             return true;
         }
@@ -896,7 +900,10 @@ public class NormalizerService extends Service {
         PcmCaptureBackend previous = pcmCapture;
         pcmCapture = null;
         if (previous != null) previous.close();
-        resetAfterCaptureRebind();
+        boolean sameIndependentSource = !requested.targeted()
+                || requested.targetUid == lastIndependentCaptureUid;
+        if (requested.targeted()) lastIndependentCaptureUid = requested.targetUid;
+        resetAfterCaptureRebind(sameIndependentSource, now);
         try {
             pcmCapture = PcmCaptureBackend.open(projection, requested);
             captureGeneration = nextGeneration(captureGeneration);
@@ -937,12 +944,12 @@ public class NormalizerService extends Service {
         }
     }
 
-    private void resetAfterCaptureRebind() {
+    private void resetAfterCaptureRebind(boolean sameIndependentSource, long now) {
         resetPcmShadowState("capture_replaced", true);
         resetGlobalDifferentialState();
         liveCaptureReference.onCaptureReplaced();
         resetCaptureReferenceSamples();
-        controlCoordinator.onCaptureReplaced();
+        controlCoordinator.onCaptureReplaced(sameIndependentSource && UserVolumeControl.ownsMedia(), now);
         loudnessState.lastUpAtMs = 0L;
         loudnessState.lastDownAtMs = 0L;
         loudnessState.loudHoldUntilMs = 0L;
@@ -1225,8 +1232,9 @@ public class NormalizerService extends Service {
                     && !fastOnlyMode && pcmCapture != null && pcmCapture.targeted()
                     && sourceEvidence == EngineCapabilities.SourceIdentityConfidence.EXACT;
             userVolumeTarget.observe(now, source, validSource);
-            // Old auto-created device/app Media caps belong to the retired actuator model.
-            // The visible independent maximum is the ordinary target's authority.
+            frame.effectivePolicy(policy.resolutionReason, policy.sourceControlEnabled,
+                    policy.allowAutomaticRaise && userVolumeTarget.ready());
+            // The visible maximum bounds both the listening target and Media.
             int desired = UserVolumeControl.percent(this);
             float target = userVolumeTarget.targetDb(controlCurve, desired);
             frame.independentUserVolume(target, desired == 0);
@@ -1239,6 +1247,7 @@ public class NormalizerService extends Service {
                 lastUserVolumeTargetLog = now;
                 DiagnosticLog.event("user_volume_target", "desiredPercent=" + desired
                         + " maximum=" + UserVolumeControl.maximumPercent(this)
+                        + " physicalHardMaximum=" + UserVolumeControl.maximumIndex(this, controlCurve)
                         + " referenceDb=" + userVolumeTarget.referenceDb() + " targetDb=" + target
                         + " physical=" + current + " sourceDb=" + source
                         + " effectiveTargetDb=" + dynamics.effectiveTargetDb(target, source,
@@ -1288,7 +1297,7 @@ public class NormalizerService extends Service {
     private int applyCoordinatorCommand(ControlCommand command, int current, SafetySettings settings,
             int effectiveMax, boolean autoMuteEnabled, long now, long volumeRevision) {
         if (UserVolumeControl.ownsMedia() && command != null
-                && command.provenance() == ControlCommand.Provenance.AUTO_MEDIA) {
+                && command.kind() == ControlCommand.Kind.MEDIA_INDEX) {
             // Keep the existing session-gate -> target -> Media-authority lock order.
             return sessionGate.callIfCurrent(currentSessionToken(),
                     () -> UserVolumeControl.forRevision(volumeRevision, () -> applyCoordinatorCommandCurrent(
@@ -1328,6 +1337,14 @@ public class NormalizerService extends Service {
             return current;
         }
         int target = command.mediaIndex();
+        if (UserVolumeControl.ownsMedia()) {
+            // Re-read under the target revision lock, not the 250 ms settings cache.
+            int maximum = UserVolumeControl.maximumIndex(this, controlCurve);
+            settings = new SafetySettings(controlCurve.minIndex(), controlCurve.maxIndex(),
+                    true, maximum, controlCurve.minIndex(), settings.recoveryIntervalMs);
+            effectiveMax = Math.min(effectiveMax, maximum);
+            target = Math.min(target, maximum);
+        }
         if (target > current) {
             if (command.provenance() == ControlCommand.Provenance.AUTO_MEDIA) {
                 return safeVolume.applyRecovery(target, current, settings, effectiveMax,
@@ -1695,7 +1712,9 @@ public class NormalizerService extends Service {
         OutputCeilingState nextCeilings = Prefs.outputCeilings(this);
         String fingerprint = next.encode() + "|globalDsp=" + nextGlobalDsp
                 + "|ceilings=" + nextCeilings.linked() + ":" + nextCeilings.lowerDb()
-                + ":" + nextCeilings.upperDb();
+                + ":" + nextCeilings.upperDb()
+                + "|ownMaximum=" + (UserVolumeControl.ownsMedia()
+                        ? UserVolumeControl.maximumIndex(this, controlCurve) : -1);
         if (!force && fingerprint.equals(controlProfileFingerprint)) return;
         boolean globalChanged = nextGlobalDsp != globalDspPreference;
         if (optionalDsp != null && !controlProfileFingerprint.isEmpty()) {
@@ -2012,7 +2031,7 @@ public class NormalizerService extends Service {
 
     private SafetySettings toSafetySettings(ControlProfile profile) {
         if (UserVolumeControl.ownsMedia()) return new SafetySettings(controlCurve.minIndex(),
-                controlCurve.maxIndex(), false, controlCurve.maxIndex(),
+                controlCurve.maxIndex(), true, UserVolumeControl.maximumIndex(this, controlCurve),
                 controlCurve.minIndex(), profile.recoveryIntervalMs);
         int min = DbMath.clamp(profile.minMediaIndex, controlCurve.minIndex(), controlCurve.maxIndex());
         int max = Math.max(min, controlCurve.capIndexFromPercent(profile.maxMediaPercent));

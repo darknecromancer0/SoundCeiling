@@ -12,8 +12,19 @@ final class UserVolumeActionApplier {
         physical = new SafetySettings(0, maximum, false, maximum, 0, 100);
     }
     int applyAtStart(int nominal, long now) {
-        // A saved own zero is an explicit mute; other starts do not raise native zero.
-        return nominal == 0 ? apply(0, true, true, now) : applier.readIndex();
+        // Apply the saved level downward while source discovery is still pending.
+        if (nominal == 0) return apply(0, true, true, now);
+        int current = applier.readIndex();
+        if (!authority.running()) return current;
+        return safe.applyRequested(Math.min(current, nominal), current, physical,
+                physical.hardMax(), true, now, VolumeWriteTracker.WriteOrigin.QUIET_NOW);
+    }
+    int enforceMaximum(int maximum, long now) {
+        int current = applier.readIndex();
+        if (!authority.running()) return current;
+        SafetySettings bounded = new SafetySettings(0, physical.maxIndex, true,
+                maximum, 0, physical.recoveryIntervalMs);
+        return safe.enforceHardMax(current, bounded, now);
     }
     int apply(int nominal, boolean lower, boolean resume, long now) {
         int current = applier.readIndex();

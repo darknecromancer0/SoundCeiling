@@ -17,6 +17,7 @@ import java.util.Locale;
 final class IndependentVolumeSettingsCard extends LinearLayout {
     private final TextView profile;
     private final Switch enabled;
+    private final Button debug;
     private final SeekBar down, up, hold, tolerance, fast, strength;
     private boolean loading;
     private String shown = "";
@@ -57,7 +58,7 @@ final class IndependentVolumeSettingsCard extends LinearLayout {
         up = slider("Время восстановления", 50, 5000, value.upwardMs, p -> p + " мс",
                 "Ожидание перед повышением на одну ступень. Большое значение делает возвращение громкости более плавным.");
         hold = slider("Удержание после громкого звука", 0, 5000, value.holdMs, p -> p + " мс",
-                "После быстрого снижения программа столько времени не повышает громкость. Затем действует время восстановления.");
+                "После снижения программа столько времени не повышает громкость. Для более спокойного возвращения увеличьте удержание и время восстановления; быстрая реакция вниз сохранится.");
         tolerance = slider("Допустимое отклонение", 5, 60, Math.round(value.toleranceDb * 10),
                 p -> String.format(Locale.US, "%.1f дБ", p / 10f),
                 "Обычные отклонения в этих пределах не вызывают коррекцию. Меньшее значение даёт более частые изменения; точность ограничена ступенями Samsung.");
@@ -69,6 +70,21 @@ final class IndependentVolumeSettingsCard extends LinearLayout {
         addButton(profiles, "Сохранить профиль", this::saveProfile);
         addButton(profiles, "Загрузить", this::loadProfile);
         addView(profiles);
+        Button export = button("Экспорт настроек");
+        export.setOnClickListener(v -> {
+            if (!IndependentSettingsExport.share(getContext()))
+                Toast.makeText(getContext(), "Не удалось экспортировать настройки", Toast.LENGTH_LONG).show();
+        });
+        addView(export, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        addView(text("Экспорт содержит параметры реакции, громкость, максимум, пиковый потолок и версию приложения. Пришлите файл вместе с логом удачного теста. Эти же настройки уже действуют в простом режиме.", 13, false));
+        debug = button("Закрепить полоски · debug");
+        debug.setOnClickListener(v -> {
+            if (!VolumeKeySafetyService.setDebugPanelsPinned(!VolumeKeySafetyService.debugPanelsPinned()))
+                Toast.makeText(getContext(), "Запустите обычную автогромкость и включите Accessibility", Toast.LENGTH_LONG).show();
+            refresh();
+        });
+        addView(debug, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        addView(text("Debug оставляет полоски на экране и повторяет запрос показа Samsung без изменения громкости. Если система скрывает свою панель, текущая ступень видна в карточке громкости. Открепите здесь или закройте панель крестиком; Stop также выключает debug.", 13, false));
         addView(text("Профиль сохраняет силу и пять параметров реакции. Желаемая громкость, максимум и пиковый потолок задаются отдельно. Профили v0.11.2 загружаются с прежней силой 100%.", 13, false));
         Button reset = button("Вернуть динамику по умолчанию");
         reset.setOnClickListener(v -> apply(IndependentVolumeSettings.DEFAULT, "Как в v0.11.1"));
@@ -77,6 +93,8 @@ final class IndependentVolumeSettingsCard extends LinearLayout {
     }
 
     void refresh() {
+        debug.setText(VolumeKeySafetyService.debugPanelsPinned()
+                ? "Открепить полоски · debug" : "Закрепить полоски · debug");
         loading = true;
         enabled.setChecked(Prefs.normalizationPreset(getContext()) != NormalizationPreset.OFF
                 && Prefs.normalizationStrength(getContext()) > 0f);

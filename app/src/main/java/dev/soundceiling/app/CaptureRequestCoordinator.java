@@ -66,6 +66,8 @@ final class CaptureRequestCoordinator {
     private Boolean observedTargetAudible;
     private int suppressedTargetUid = PcmCaptureRequest.NO_TARGET_UID;
     private String suppressedSignature = "";
+    private long suppressedUntilMs;
+    private int silentProbeFailures;
     private Candidate confirmedCandidate;
     private long inactiveSinceMs = -1L;
 
@@ -93,12 +95,15 @@ final class CaptureRequestCoordinator {
             if (!nextSignature.equals(suppressedSignature)) {
                 suppressedTargetUid = PcmCaptureRequest.NO_TARGET_UID;
                 suppressedSignature = "";
+                silentProbeFailures = 0;
             }
         }
     }
 
     void recordTargetObservation(int uid, boolean stableProgramAudio, long nowMs) {
         if (uid < 0) return;
+        boolean sameFailure = observedTargetUid == uid && Boolean.FALSE.equals(observedTargetAudible)
+                && suppressedSignature.equals(candidateSignature);
         observedTargetUid = uid;
         observedTargetAudible = stableProgramAudio;
         Candidate only = uniqueCandidate();
@@ -106,10 +111,15 @@ final class CaptureRequestCoordinator {
             confirmedCandidate = only;
             suppressedTargetUid = PcmCaptureRequest.NO_TARGET_UID;
             suppressedSignature = "";
+            silentProbeFailures = 0;
         } else if (!stableProgramAudio) {
             confirmedCandidate = null;
             suppressedTargetUid = uid;
             suppressedSignature = candidateSignature;
+            if (!sameFailure) {
+                silentProbeFailures = Math.min(3, silentProbeFailures + 1);
+                suppressedUntilMs = nowMs + (2000L << (silentProbeFailures - 1));
+            }
         }
     }
 
@@ -170,8 +180,16 @@ final class CaptureRequestCoordinator {
                     candidates.isEmpty() ? "no_package_candidate" : "multiple_package_candidates", null);
         }
         if (suppressedTargetUid == only.source.uid && suppressedSignature.equals(candidateSignature)) {
-            return decision(Action.KEEP, actual, false, positiveAllowed, globalAllowed,
-                    "target_unconfirmed_suppressed", only);
+            if (nowMs < suppressedUntilMs) {
+                return decision(Action.KEEP, actual, false, positiveAllowed, globalAllowed,
+                        "target_unconfirmed_suppressed", only);
+            }
+            // A silent intro is not a permanent capture denial. Each retry needs
+            // fresh PCM proof; never carry a failed result into the new backend.
+            observedTargetUid = PcmCaptureRequest.NO_TARGET_UID;
+            observedTargetAudible = null;
+            suppressedTargetUid = PcmCaptureRequest.NO_TARGET_UID;
+            suppressedSignature = "";
         }
         if (nowMs < candidatesChangedAtMs
                 || nowMs - candidatesChangedAtMs < coalescingWindowMs) {

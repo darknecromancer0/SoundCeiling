@@ -63,7 +63,7 @@ final class IndependentMediaController {
         if (Float.compare(previousTarget, target) != 0) reset();
         previousTarget = target;
         if (!active || !Float.isFinite(loudness) || !Float.isFinite(peak) || peak <= -80f) {
-            java.util.Arrays.fill(quietEvidenceMs, 0L); quietUpdatedAt = -1L;
+            suspendAudio(now);
             return hold(current, "user_volume_waiting_audio");
         }
         if (current <= curve.minIndex()) return hold(current, "user_volume_muted");
@@ -229,6 +229,16 @@ final class IndependentMediaController {
         }
         lastRaisedAt = -1L;
         recoveryObservedMs = 0L;
+    }
+
+    void suspendAudio(long now) {
+        clearDwell();
+        java.util.Arrays.fill(quietEvidenceMs, 0L);
+        quietUpdatedAt = -1L;
+        releaseUpdatedMs = now;
+        recoveryObservedAt = now;
+        // Preserve recent loud history and learned failed-raise timing. A missing
+        // source is neither a new listening target nor proof of sustained quiet.
     }
 
     void reset() {

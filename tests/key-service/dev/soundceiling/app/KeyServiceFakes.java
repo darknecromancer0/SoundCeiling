@@ -34,10 +34,12 @@ final class UserVolumeControl {
  static boolean paused() { return pause; }
 }
 final class UserVolumeOverlay {
- static int shows,hides,boundsReceived; static boolean visible;
+ static int shows,hides,boundsReceived; static boolean visible,pinned;
  UserVolumeOverlay(Context c) {}
  void show(boolean explicit) { shows++; visible=true; }
- void hide() { hides++; visible=false; }
+ void hide() { hides++; visible=false; pinned=false; }
+ void setDebugPinned(boolean value) { pinned=value; }
+ boolean debugPinned() { return pinned; }
  boolean isVisible() { return visible; }
  void setNativeBounds(UserVolumeOverlayPlacement.Box b, boolean precise) { if(b!=null)boundsReceived++; }
 }

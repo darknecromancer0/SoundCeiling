@@ -8,6 +8,7 @@ final class UserVolumeOverlayPolicy {
     private final long interactionTimeoutMs;
     private boolean visible;
     private boolean touching;
+    private boolean pinned;
     private long deadlineMs;
 
     UserVolumeOverlayPolicy() { this(DEFAULT_DISMISS_MS); }
@@ -38,15 +39,20 @@ final class UserVolumeOverlayPolicy {
     }
 
     long dismissDelay(long nowMs) {
-        return !visible || touching ? -1L : Math.max(0L, deadlineMs - nowMs);
+        return !visible || touching || pinned ? -1L : Math.max(0L, deadlineMs - nowMs);
     }
 
-    boolean shouldDismiss(long nowMs) { return visible && !touching && nowMs >= deadlineMs; }
+    boolean shouldDismiss(long nowMs) { return visible && !touching && !pinned && nowMs >= deadlineMs; }
+    void setPinned(boolean value, long nowMs) {
+        pinned = value && visible;
+        if (!pinned) deadlineMs = nowMs + idleTimeoutMs;
+    }
+    boolean pinned() { return pinned; }
     boolean visible() { return visible; }
     boolean touching() { return touching; }
 
     boolean outsideTouch() {
-        if (!visible) return false;
+        if (!visible || pinned) return false;
         hide();
         return true;
     }
@@ -54,6 +60,7 @@ final class UserVolumeOverlayPolicy {
     void hide() {
         visible = false;
         touching = false;
+        pinned = false;
         deadlineMs = 0L;
     }
 }

@@ -95,7 +95,11 @@ final class UserVolumeCard extends LinearLayout {
         maximum.setProgress(cap);
         loading = false;
         desiredLabel.setText("Громкость: " + wanted + "%");
-        maximumLabel.setText("Максимум: " + cap + "%");
+        maximumLabel.setText("Максимум: " + cap + "% · Samsung ≤ "
+                + (audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+                + (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                - audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)) * cap / 100)
+                + "/" + audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         desired.setContentDescription("Громкость SoundCeiling: " + wanted + " процентов, максимум " + cap);
         maximum.setContentDescription("Максимум SoundCeiling: " + cap + " процентов");
         // Idle values are saved settings. Relay has its own independently bounded output card.

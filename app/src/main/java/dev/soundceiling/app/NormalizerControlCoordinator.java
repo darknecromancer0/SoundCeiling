@@ -360,6 +360,10 @@ public final class NormalizerControlCoordinator {
         }
 
         if (!frame.sourceControlEnabled || frame.effectivePolicy.contains("off")) {
+            if (frame.independentUserVolume) {
+                if (frame.effectivePolicy.contains("off")) independentMedia.reset();
+                else independentMedia.suspendAudio(frame.atMs);
+            }
             coarseFallback.onCaptureReplaced();
             return record(ControlCommand.none("source_control_disabled"), plan.desiredCorrectionDb(),
                     frame, programActive, transientEvent.severity);
@@ -380,7 +384,8 @@ public final class NormalizerControlCoordinator {
                             || !(frame.controlProfile.normalizationStrength > 0f)
                             ? "user_volume_normalization_off" : null;
             if (blocked != null) {
-                independentMedia.reset();
+                if ("user_volume_waiting_source".equals(blocked)) independentMedia.suspendAudio(frame.atMs);
+                else independentMedia.reset();
                 return record(ControlCommand.none(blocked), correction, frame, programActive,
                         transientEvent.severity);
             }
@@ -497,7 +502,12 @@ public final class NormalizerControlCoordinator {
     }
 
     public void onCaptureReplaced() {
-        independentMedia.reset();
+        onCaptureReplaced(false, 0L);
+    }
+
+    void onCaptureReplaced(boolean sameIndependentSource, long now) {
+        if (sameIndependentSource) independentMedia.suspendAudio(now);
+        else independentMedia.reset();
         activityGate.reset();
         transientGuard.reset();
         continuousDsp.reset();

@@ -95,11 +95,18 @@ final class UserVolumeControl {
             UserVolumeActionApplier actions, long now) {
         synchronized (TARGET_LOCK) {
             int nominal = nominalIndex(context, curve);
+            int maximum = maximumIndex(context, curve);
+            int current = actions.enforceMaximum(maximum, now);
+            if (maximum <= curve.minIndex() && percent(context) > 0) return current;
             return actions.apply(nominal, false, nominal > 0 && !paused(), now);
         }
     }
     static boolean ownsMedia() {
         return engineActive && !relayBlocksMedia();
+    }
+    static int maximumIndex(Context context, ControlVolumeCurve curve) {
+        return curve.minIndex() + (curve.maxIndex() - curve.minIndex())
+                * maximumPercent(context) / 100;
     }
     static boolean relayBlocksMedia() {
         return relayBlocksMedia || StrictSafetyState.relayKeyAuthority().ownsKeys();
@@ -124,8 +131,8 @@ final class UserVolumeControl {
     }
     static int nominalIndex(Context context, ControlVolumeCurve curve) {
         int percent = percent(context);
-        return percent == 0 ? curve.minIndex()
-                : Math.max(curve.minIndex() + 1, curve.capIndexFromPercent(percent));
+        return percent == 0 ? curve.minIndex() : Math.min(maximumIndex(context, curve),
+                Math.max(curve.minIndex() + 1, curve.capIndexFromPercent(percent)));
     }
     private static void ensureInitialized(Context context) { initialize(context, audio(context)); }
     private static AudioManager audio(Context context) {

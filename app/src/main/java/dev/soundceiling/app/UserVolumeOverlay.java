@@ -118,6 +118,11 @@ final class UserVolumeOverlay {
     }
 
     boolean isVisible() { return root != null; }
+    boolean debugPinned() { return policy.pinned(); }
+    void setDebugPinned(boolean value) {
+        policy.setPinned(value, SystemClock.uptimeMillis());
+        scheduleDismiss();
+    }
 
     void setNativeBounds(UserVolumeOverlayPlacement.Box bounds, boolean precise) {
         if (bounds == null) return;

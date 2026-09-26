@@ -15,15 +15,17 @@ final class UserVolumeTarget {
     }
 
     boolean ready() { return Float.isFinite(referenceDb); }
-    float referenceDb() { return referenceDb; }
+    // Before learning settles, this provisional reference authorizes attenuation
+    // only. The Android bridge keeps automatic raises disabled until ready().
+    float referenceDb() { return ready() ? referenceDb : Float.isFinite(strongestDb) ? strongestDb : Float.NaN; }
     float targetDb(ControlVolumeCurve curve, float percent) {
-        if (!ready()) return Float.NaN;
+        if (!Float.isFinite(referenceDb())) return Float.NaN;
         float position = curve.minIndex() + DbMath.clamp(percent, 0f, 100f)
                 * (curve.maxIndex() - curve.minIndex()) / 100f;
         int below = (int) Math.floor(position);
         int above = Math.min(curve.maxIndex(), below + 1);
         float gain = curve.gainDbForIndex(below) + (position - below) * curve.deltaDb(below, above);
-        return referenceDb + gain;
+        return referenceDb() + gain;
     }
     void reset() {
         firstSignalAt = -1L;

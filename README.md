@@ -1,4 +1,27 @@
-# Sound Ceiling for Android - v0.11.7
+# Sound Ceiling for Android - v0.11.8
+
+September 23 v0.11.7 field fixes retain the independent volume architecture and immediate
+shout attenuation. Ordinary Media still uses discrete Samsung steps; PCM Shadow is diagnostic,
+and Relay remains optional and untested in these field logs.
+
+- Retry a silent targeted capture after 2/4/8 seconds instead of suppressing the unchanged app indefinitely.
+- Start at or below the saved listening level. The first valid source block can already lower volume;
+  automatic raises still wait for reference learning and exact source evidence.
+- The visible Maximum now also caps the physical Media index, rounding down. For example,
+  60% permits at most 9/15, including startup, changed settings and the final write boundary.
+  Very quiet material may remain below the listening target when that cap is reached.
+- Preserve learned recovery restraint across brief source gaps; unavailable or disallowed audio
+  cannot finish an upward dwell. Keep immediate downward response and editable Advanced dynamics.
+- Advanced → Настройка автогромкости → Экспорт настроек shares a JSON snapshot of the active
+  reaction settings, desired/maximum volumes, physical cap, peak ceiling and app version.
+- Advanced → Закрепить полоски · debug pins the own bars and repeats the native Media panel
+  visibility request without writing volume. Stop, disconnect and explicit close clear pinning.
+  Samsung controls its own panel lifetime; the in-app current Media readout remains available.
+
+Field evidence and verification: [v0.11.8 audit](docs/field-tests/2026-09-23-v0118-field-audit.md).
+A physical Samsung listening test is still required for this APK.
+
+## v0.11.7 rhythm recovery (historical field build)
 
 The September 15 v0.11.6 Samsung test confirms improved operation and aligned capsules.
 Five remaining quick upward/downward reversals occur within 25–386 ms. The user's
