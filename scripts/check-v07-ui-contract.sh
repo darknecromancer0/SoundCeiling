@@ -23,10 +23,15 @@ require "$PKG/EqView.java" 'EQ Amount / Сила EQ'
 require "$PKG/EqView.java" 'Link Strength'
 # v0.7.1 Task 9 supersedes the old Simple Media Minimum row. Preserve the original
 # requirement that the simple UI exposes a truthful bounded floor/ceiling and discrete percent.
-require "$PKG/UserVolumeCard.java" 'Громкость: '
-require "$PKG/UserVolumeCard.java" 'Максимум: '
+require "$PKG/UserVolumeCard.java" 'UserVolumeLabels.description(false, wanted)'
+require "$PKG/UserVolumeCard.java" 'UserVolumeLabels.description(true, cap)'
 require "$PKG/UserVolumeCard.java" 'текущая ступень'
-require "$PKG/UserVolumeCard.java" 'Samsung Media: '
+require "$PKG/UserVolumeCard.java" 'levels.maximumIndex(min, max)'
+require "$PKG/UserVolumeCard.java" 'Достигнут максимум. Звук может быть тише цели.'
+require "$PKG/UserVolumeLabels.java" 'Samsung Media'
+require "$PKG/UserVolumeCapsules.java" 'desired.update(levels.desiredPercent, enabled)'
+require "$PKG/UserVolumeCapsules.java" 'maximum.update(levels.maximumPercent, enabled)'
+require "$PKG/UserVolumeCapsules.java" 'RANGE_TYPE_INT, 0, 100, percent'
 reject "$PKG/SimpleModeView.java" 'только вниз'
 reject "$PKG/AdvancedModeView.java" 'Поведение · только снижение'
 

@@ -27,6 +27,7 @@ final class UserVolumeCard extends LinearLayout {
     private final Button pause, show;
     private boolean loading;
     private boolean dragging;
+    private boolean resumeAction;
 
     UserVolumeCard(Context context) { this(context, false, null); }
 
@@ -47,25 +48,27 @@ final class UserVolumeCard extends LinearLayout {
         setElevation(dp(2));
 
         addView(text("Громкость SoundCeiling", compact ? 16 : 20, true));
-        mode = secondary("", compact ? 11 : 13);
-        mode.setPadding(0, dp(5), 0, dp(10));
-        addView(mode);
         desiredLabel = text("", compact ? 15 : 18, true);
+        desiredLabel.setPadding(0, dp(8), 0, 0);
         addView(desiredLabel);
-        desired = slider("Громкость SoundCeiling", false);
+        desired = slider(UserVolumeLabels.TARGET, false);
         addView(desired, new LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
         maximumLabel = text("", compact ? 13 : 15, true);
         maximumLabel.setPadding(0, dp(4), 0, 0);
         addView(maximumLabel);
-        maximum = slider("Максимум SoundCeiling", true);
+        maximum = slider(UserVolumeLabels.MAXIMUM, true);
         addView(maximum, new LayoutParams(LayoutParams.MATCH_PARENT, dp(48)));
 
         physical = secondary("", compact ? 11 : 13);
-        physical.setPadding(0, dp(4), 0, dp(8));
+        physical.setPadding(0, dp(4), 0, dp(4));
         addView(physical);
-        pause = button("Пауза");
+        // Keep the sliders stationary when the explanation changes during a gesture.
+        mode = secondary("", compact ? 11 : 13);
+        mode.setPadding(0, 0, 0, dp(8));
+        addView(mode);
+        pause = button("Пауза автогромкости");
         pause.setOnClickListener(v -> {
-            if (UserVolumeControl.paused()) UserVolumeControl.resumeByUser(getContext());
+            if (resumeAction) UserVolumeControl.resumeByUser(getContext());
             else UserVolumeControl.pauseByUser(getContext());
             interacted();
             refresh();
@@ -88,53 +91,75 @@ final class UserVolumeCard extends LinearLayout {
     void refresh() {
         boolean owns = UserVolumeControl.ownsMedia();
         boolean relay = UserVolumeControl.relayBlocksMedia();
-        int wanted = UserVolumeControl.percent(getContext());
-        int cap = UserVolumeControl.maximumPercent(getContext());
+        UserVolumeLevels levels = UserVolumeControl.levels(getContext());
+        int wanted = levels.desiredPercent;
+        int cap = levels.maximumPercent;
         loading = true;
         desired.setProgress(wanted);
         maximum.setProgress(cap);
         loading = false;
-        desiredLabel.setText("Громкость: " + wanted + "%");
-        maximumLabel.setText("Максимум: " + cap + "% · Samsung ≤ "
-                + (audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
-                + (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                - audio.getStreamMinVolume(AudioManager.STREAM_MUSIC)) * cap / 100)
-                + "/" + audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-        desired.setContentDescription("Громкость SoundCeiling: " + wanted + " процентов, максимум " + cap);
-        maximum.setContentDescription("Максимум SoundCeiling: " + cap + " процентов");
+        String targetText = UserVolumeLabels.description(false, wanted);
+        String maximumText = UserVolumeLabels.description(true, cap);
+        desiredLabel.setText(targetText);
+        maximumLabel.setText(maximumText);
+        desired.setContentDescription(targetText);
+        maximum.setContentDescription(maximumText);
         // Idle values are saved settings. Relay has its own independently bounded output card.
         desired.setEnabled(!relay);
         maximum.setEnabled(!relay);
         desired.setAlpha(relay ? 0.45f : 1f);
         maximum.setAlpha(relay ? 0.45f : 1f);
-        pause.setEnabled(owns && wanted > 0);
-        pause.setText(wanted == 0 ? "Без звука" : owns && UserVolumeControl.paused() ? "Продолжить" : "Пауза");
-        mode.setText(relay
-                ? "Сейчас работает Relay. Его громкость — в карточке Relay."
-                : !owns
-                ? "Настройки следующего запуска. Нажмите «Запустить»."
-                : wanted == 0 ? "Громкость 0: без звука. Поднимите ползунок, чтобы продолжить."
-                : UserVolumeControl.paused()
-                ? "Автогромкость на паузе. Ползунок или «Продолжить» возобновит её."
-                : compact ? "Samsung Media меняется автоматически."
-                : "Задайте желаемую громкость. Samsung Media подстраивается автоматически. Кнопки меняют вашу громкость. Пауза — только при 0%.");
+        boolean zeroLimit = cap == 0;
+        boolean muted = false, atLimit = false, aboveLimit = false;
         try {
-            int index = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int min = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC);
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            physical.setText("Samsung Media: " + index + "/" + max
-                    + (compact ? " · факт" : " · текущая ступень, только показание"));
+            int index = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int limit = levels.maximumIndex(min, max);
+            zeroLimit = limit <= min;
+            muted = index <= min;
+            atLimit = index == limit;
+            aboveLimit = index > limit;
+            physical.setText(UserVolumeLabels.MEDIA + " " + index + "/" + max
+                    + (compact ? "" : " · текущая ступень") + " · предел " + limit + "/" + max);
         } catch (RuntimeException error) {
-            physical.setText("Samsung Media: показание недоступно");
+            physical.setText(UserVolumeLabels.MEDIA + " · показание недоступно");
+        }
+        boolean paused = owns && UserVolumeControl.paused();
+        resumeAction = owns && (paused || muted);
+        pause.setEnabled(owns && wanted > 0 && !zeroLimit);
+        pause.setText(owns && (wanted == 0 || zeroLimit) ? "Без звука"
+                : resumeAction ? "Продолжить" : "Пауза автогромкости");
+        if (relay) {
+            mode.setText("Сейчас работает Relay. Громкость меняется в карточке Relay.");
+        } else if (!owns) {
+            mode.setText(wanted == 0 || zeroLimit
+                    ? "При следующем запуске звук будет выключен."
+                    : "Настройки применятся при запуске.");
+        } else if (aboveLimit) {
+            mode.setText("Текущая ступень выше заданного предела.");
+        } else if (wanted == 0) {
+            mode.setText("Цель 0%. Чтобы включить звук, поднимите целевую громкость.");
+        } else if (zeroLimit) {
+            mode.setText("Максимум не допускает ни одной ступени. Поднимите его и нажмите «Продолжить».");
+        } else if (resumeAction) {
+            mode.setText(muted
+                    ? "Звук выключен. Нажмите «Продолжить» или измените цель."
+                    : "Автогромкость на паузе. Музыка продолжает играть.");
+        } else if (atLimit) {
+            mode.setText("Достигнут максимум. Звук может быть тише цели.");
+        } else {
+            mode.setText("Автогромкость регулирует Media в пределах максимума.");
         }
         if (!compact) {
             boolean connected = StrictSafetyState.accessibilityConnected();
             boolean enabled = StrictSafetyState.isAccessibilityServiceEnabled(getContext());
-            show.setText(connected ? "Показать ползунок" : "Включить ползунок · Accessibility");
+            show.setText(connected ? "Показать ползунки" : "Включить всплывающие ползунки");
             accessibility.setText(!enabled
-                    ? "В специальных возможностях включите SoundCeiling Strict Safety для ползунка рядом с Samsung и кнопок громкости."
+                    ? "Чтобы менять цель кнопками телефона и видеть ползунки поверх приложений, включите SoundCeiling Strict Safety в специальных возможностях."
                     : !connected
                     ? "Accessibility включён, подключение ожидается. Кнопка открывает настройки службы."
-                    : "Ползунок появляется рядом с системной громкостью; его можно открыть этой кнопкой.");
+                    : "Кнопки громкости меняют цель. Панель можно открыть этой кнопкой.");
         }
     }
 

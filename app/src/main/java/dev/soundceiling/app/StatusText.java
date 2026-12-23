@@ -54,9 +54,14 @@ final class StatusText {
     }
 
     static String controller(RuntimeState s) {
-        if ("user_volume_muted".equals(s.lastControllerReason)
-                || "media_auto_paused_user_zero".equals(s.lastControllerReason)) {
-            return "Громкость SoundCeiling: 0. Поднимите ползунок, чтобы продолжить.";
+        if ("media_auto_paused_user_zero".equals(s.lastControllerReason)) {
+            return "Цель 0%. Поднимите целевую громкость, чтобы продолжить.";
+        }
+        if ("media_auto_paused_maximum".equals(s.lastControllerReason)) {
+            return "Звук выключен. Проверьте максимум и нажмите «Продолжить».";
+        }
+        if ("user_volume_muted".equals(s.lastControllerReason)) {
+            return "Звук выключен. Проверьте цель и системный максимум.";
         }
         if (s.manualSafetyPause) {
             return "Автогромкость на паузе"
@@ -71,12 +76,11 @@ final class StatusText {
                 case "user_volume_attack_hold" -> "Удерживает уровень после громкого звука";
                 case "user_volume_quiet_up", "user_volume_up_dwell" -> "Повышает тихий фрагмент";
                 case "user_volume_at_target" -> "Громкость близка к выбранной";
-                case "user_volume_nearest_step" -> "Ближайшая ступень Samsung к выбранной громкости";
+                case "user_volume_nearest_step" -> "Выбрана ближайшая ступень Media";
                 case "user_volume_waiting_audio" -> "Ждёт звук для регулировки";
                 case "user_volume_waiting_source" -> "Ждёт доступный источник PCM";
-                case "user_volume_muted" -> "Громкость SoundCeiling: 0";
-                case "user_volume_lowest_step" -> "Достигнута минимальная ступень Samsung";
-                case "user_volume_highest_step" -> "Достигнута максимальная ступень Samsung";
+                case "user_volume_lowest_step" -> "Достигнута минимальная ступень Media";
+                case "user_volume_highest_step" -> "Достигнут максимум. Звук может быть тише цели.";
                 case "user_volume_peak_limit" -> "Повышение ограничено пиком звука";
                 case "user_volume_raise_policy_blocked" -> "Повышение ограничено правилом источника";
                 case "user_volume_normalization_off" -> "Нормализация выключена в настройках";
@@ -108,6 +112,7 @@ final class StatusText {
     }
 
     static String media(RuntimeState s) {
+        if (!s.running || s.volumeMax <= 0) return "Текущая ступень Media показана в карточке громкости.";
         return "Media " + s.volumeIndex + "/" + s.volumeMax;
     }
 

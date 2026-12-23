@@ -36,7 +36,7 @@ final class SimpleModeView extends ScrollView implements RuntimeScreen {
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         root.addView(text("Простой режим", 28, true));
-        TextView intro = secondary("Ваша громкость и максимум — в SoundCeiling. Во время работы Samsung Media подстраивается под звук автоматически.", 14);
+        TextView intro = secondary("Выберите, насколько громко слушать. Максимум ограничивает только системные ступени и сохраняет выбранную цель.", 14);
         intro.setPadding(0, dp(6), 0, dp(12));
         root.addView(intro);
         statusCard = new StatusCardView(context);

@@ -11,10 +11,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - name: Upload source snapshot for v0.11.8 field build
+      - name: Upload source snapshot for v0.11.9 field build
         uses: actions/upload-artifact@v4
         with:
-          name: SoundCeiling-v0.11.8-source-snapshot
+          name: SoundCeiling-v0.11.9-source-snapshot
           path: |
             .github
             app
@@ -204,8 +204,10 @@ jobs:
         run: bash ./scripts/run-v0116-panel-probe-tests.sh
       - name: Check v0.11.7 PCM metronome rhythm recovery
         run: bash ./scripts/run-v0117-rhythm-tests.sh
-      - name: Check v0.11.8 source retry, hard maximum, continuity and export
+      - name: Check v0.11.9 independent levels, hard maximum, source retry, continuity and export
         run: bash ./scripts/run-v0118-field-tests.sh
+      - name: Exercise offline log and settings audit
+        run: bash ./scripts/run-v0119-audit-tests.sh
       - name: Install Android SDK 35 packages
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -215,8 +217,8 @@ jobs:
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
-      - name: Build debug APK
-        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
+      - name: Build debug APK, run local regressions and compile Android tests
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest
       - name: Verify stable APK signer
         run: |
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -229,11 +231,11 @@ jobs:
         run: sha256sum app-debug.apk | tee app-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: SoundCeiling-v0.11.8-debug-apk
+          name: SoundCeiling-v0.11.9-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: SoundCeiling-v0.11.8-debug-apk-checksum
+          name: SoundCeiling-v0.11.9-debug-apk-checksum
           path: app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error

@@ -15,17 +15,20 @@ import java.util.Date;
 import java.util.Locale;
 
 final class IndependentSettingsExport {
+    static String snapshot(Context context) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        UserVolumeLevels levels = UserVolumeControl.levels(context);
+        return IndependentSettingsSnapshot.json(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
+                IndependentVolumePrefs.activeName(context), IndependentVolumePrefs.current(context),
+                Prefs.normalizationPreset(context) != NormalizationPreset.OFF && Prefs.normalizationStrength(context) > 0f,
+                levels, audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                audio.getStreamMinVolume(AudioManager.STREAM_MUSIC), audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                Prefs.currentControlProfile(context).sourcePeakThresholdDbfs, System.currentTimeMillis());
+    }
+
     static boolean share(Context context) {
         try {
-            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
-            ControlVolumeCurve curve = new ControlVolumeCurve(audio.getStreamMinVolume(AudioManager.STREAM_MUSIC),
-                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-            String json = IndependentSettingsSnapshot.json(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE,
-                    IndependentVolumePrefs.activeName(context), IndependentVolumePrefs.current(context),
-                    Prefs.normalizationPreset(context) != NormalizationPreset.OFF && Prefs.normalizationStrength(context) > 0f,
-                    UserVolumeControl.percent(context), UserVolumeControl.maximumPercent(context),
-                    audio.getStreamVolume(AudioManager.STREAM_MUSIC), UserVolumeControl.maximumIndex(context, curve),
-                    curve.maxIndex(), Prefs.currentControlProfile(context).sourcePeakThresholdDbfs, System.currentTimeMillis());
+            String json = snapshot(context);
             File directory = new File(context.getCacheDir(), "shared_logs");
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("cache unavailable");
             File file = new File(directory, "SoundCeiling-settings-"

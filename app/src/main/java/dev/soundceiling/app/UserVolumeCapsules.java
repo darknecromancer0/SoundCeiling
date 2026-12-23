@@ -18,7 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 
-/** The overlay's icon-only controls. The ordinary in-app volume card stays unchanged. */
+/** Independent target and physical maximum on the compact overlay. */
 final class UserVolumeCapsules extends LinearLayout {
     static final int WIDTH_DP = 80;
     static final int HEIGHT_DP = 216;
@@ -60,10 +60,10 @@ final class UserVolumeCapsules extends LinearLayout {
     }
 
     void refresh() {
-        int cap = UserVolumeControl.maximumPercent(getContext());
+        UserVolumeLevels levels = UserVolumeControl.levels(getContext());
         boolean enabled = !UserVolumeControl.relayBlocksMedia();
-        desired.update(UserVolumeControl.percent(getContext()), cap, enabled);
-        maximum.update(cap, 100, enabled);
+        desired.update(levels.desiredPercent, enabled);
+        maximum.update(levels.maximumPercent, enabled);
     }
 
     private final class Capsule extends View {
@@ -74,7 +74,6 @@ final class UserVolumeCapsules extends LinearLayout {
         private final Drawable symbol;
         private final VolumeCapsuleGesture gesture = new VolumeCapsuleGesture();
         private int percent;
-        private int limit = 100;
 
         Capsule(Context context, boolean isMaximum) {
             super(context);
@@ -85,16 +84,13 @@ final class UserVolumeCapsules extends LinearLayout {
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         }
 
-        void update(int value, int limit, boolean enabled) {
-            boolean changed = percent != value || this.limit != limit || isEnabled() != enabled;
+        void update(int value, boolean enabled) {
+            boolean changed = percent != value || isEnabled() != enabled;
             percent = value;
-            this.limit = limit;
             setEnabled(enabled);
             setAlpha(enabled ? 1f : 0.45f);
             if (!enabled && gesture.active()) finishTouch();
-            String description = isMaximum
-                    ? "Максимум SoundCeiling: " + value + " процентов"
-                    : "Громкость SoundCeiling: " + value + " процентов, максимум " + limit;
+            String description = UserVolumeLabels.description(isMaximum, value);
             if (!description.contentEquals(getContentDescription() == null ? "" : getContentDescription())) {
                 setContentDescription(description);
             }
@@ -176,7 +172,7 @@ final class UserVolumeCapsules extends LinearLayout {
         private void choose(int value) {
             if (value == VolumeCapsuleGesture.NO_CHANGE || !isEnabled()
                     || UserVolumeControl.relayBlocksMedia()) return;
-            int bounded = Math.max(0, Math.min(limit, value));
+            int bounded = DbMath.clamp(value, 0, 100);
             if (isMaximum) UserVolumeControl.setMaximumPercent(getContext(), bounded);
             else UserVolumeControl.setPercent(getContext(), bounded);
             interaction.run();
@@ -204,28 +200,34 @@ final class UserVolumeCapsules extends LinearLayout {
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
             info.setClassName(SeekBar.class.getName());
+            info.setContentDescription(getContentDescription());
+            info.setScrollable(isEnabled());
             info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
-                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, limit, percent));
+                    AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0, 100, percent));
             if (isEnabled()) {
                 info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
-                if (percent < limit) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+                if (percent < 100) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
                 if (percent > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
             }
         }
 
         @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
             if (isEnabled()) {
-                if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
+                if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && percent < 100) {
                     choose(percent + 5); return true;
                 }
-                if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+                if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && percent > 0) {
                     choose(percent - 5); return true;
                 }
                 if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId()
                         && arguments != null
                         && arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)) {
                     float value = arguments.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE);
-                    if (Float.isFinite(value)) { choose(Math.round(value)); return true; }
+                    if (Float.isFinite(value) && value >= 0 && value <= 100) {
+                        choose(Math.round(value));
+                        return true;
+                    }
+                    return false;
                 }
             }
             return super.performAccessibilityAction(action, arguments);

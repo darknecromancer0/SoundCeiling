@@ -124,7 +124,7 @@ require "$PKG/AppPolicyStore.java" 'p.downwardOnly'
 
 # v0.9 supersedes the historical Global DSP promise with truthful shadow-only copy.
 require "$PKG/SimpleModeView.java" 'PCM Shadow — отдельный расчёт без звука'
-require "$PKG/SimpleModeView.java" 'Samsung Media подстраивается под звук автоматически.'
+require "$PKG/SimpleModeView.java" 'Максимум ограничивает только системные ступени'
 require "$PKG/SimpleModeView.java" 'UserVolumeCard'
 reject "$PKG/SimpleModeView.java" 'Один one-way движок'
 reject "$PKG/SimpleModeView.java" 'normalizeLabel.setText("Normalization: " + percent + "% · " + word + " · только вниз")'
@@ -177,8 +177,8 @@ reject "$PKG/EqView.java" 'EqVisualizationMath.strengthPercent(settings.levelsMb
 require "$PKG/MediaLevelScale.java" 'indexForPercent'
 require "$PKG/MediaLevelScale.java" 'percentForIndex(int index, int minIndex, int maxIndex)'
 # v0.7.1 Simple uses shared dB output ceilings plus a percent Safety Maximum.
-require "$PKG/UserVolumeCard.java" 'desired = slider("Громкость SoundCeiling", false)'
-require "$PKG/UserVolumeCard.java" 'maximum = slider("Максимум SoundCeiling", true)'
+require "$PKG/UserVolumeCard.java" 'desired = slider(UserVolumeLabels.TARGET, false)'
+require "$PKG/UserVolumeCard.java" 'maximum = slider(UserVolumeLabels.MAXIMUM, true)'
 require "$PKG/UserVolumeCard.java" 'seek.setMax(100)'
 require "$PKG/UserVolumeLevels.java" 'curve.capIndexFromPercent(desiredPercent)'
 require "$PKG/UserVolumeLevels.java" '(maximum - minimum) * maximumPercent / 100'

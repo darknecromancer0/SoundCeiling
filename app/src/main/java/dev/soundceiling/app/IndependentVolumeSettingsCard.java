@@ -27,7 +27,7 @@ final class IndependentVolumeSettingsCard extends LinearLayout {
         setOrientation(VERTICAL);
         setPadding(0, dp(16), 0, dp(12));
         addView(text("Настройка автогромкости", 22, true));
-        addView(text("Эти параметры действуют в обычном режиме. Громкость и максимум задаются выше. Изменения применяются во время работы.", 14, false));
+        addView(text("Эти параметры действуют в обычном режиме. Цель и системный максимум задаются выше. Изменения применяются во время работы.", 14, false));
         enabled = new Switch(context);
         enabled.setText("Нормализация включена");
         enabled.setTextColor(UiTheme.primaryText(context));
@@ -52,7 +52,7 @@ final class IndependentVolumeSettingsCard extends LinearLayout {
 
         IndependentVolumeSettings value = IndependentVolumePrefs.current(context);
         strength = slider("Сила выравнивания", 0, 100, Math.round(value.strength * 100), p -> p + "%",
-                "100% — стремиться к постоянной громкости; 50% — сглаживать примерно половину перепада в дБ; 0% — сохранять исходную динамику. Максимум пользователя и пиковый потолок продолжают ограничивать громкие участки. Это сила эффекта, а не время реакции. Точность ограничена ступенями Media.");
+                "При 100% приложение стремится выровнять громкость, при 50% сглаживает примерно половину перепада в дБ, при 0% сохраняет исходную динамику. Максимум ограничивает ступень Media. Пиковый потолок действует отдельно.");
         down = slider("Время обычного снижения", 0, 500, value.downwardMs, p -> p + " мс",
                 "Сколько ждать перед небольшой коррекцией вниз. Резкий громкий скачок обрабатывается сразу, когда превышен порог быстрой реакции.");
         up = slider("Время восстановления", 50, 5000, value.upwardMs, p -> p + " мс",

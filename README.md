@@ -1,4 +1,14 @@
-# Sound Ceiling for Android - v0.11.8
+# Sound Ceiling for Android - v0.11.9
+
+Engineering build 49 for device testing. Target loudness and the system Media maximum
+now have independent ranges. A 70% target with a 40% limit stays at 70% on both controls
+and in the settings export. On a 0…15 route SoundCeiling can command at most 6/15.
+Changing the limit alone never resumes a pause or raises Media. A limit below the first
+step mutes the output while preserving the target. After lifting the limit, use
+«Продолжить» or a positive target action to resume from mute. If a previous build
+already replaced the target, set the intended value once after updating.
+
+## Previous field build 0.11.8
 
 September 23 v0.11.7 field fixes retain the independent volume architecture and immediate
 shout attenuation. Ordinary Media still uses discrete Samsung steps; PCM Shadow is diagnostic,
