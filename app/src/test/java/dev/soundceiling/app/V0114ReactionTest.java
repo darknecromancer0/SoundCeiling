@@ -48,7 +48,7 @@ public final class V0114ReactionTest {
     }
     private static IndependentMediaController.Decision update(IndependentMediaController c,
             long at, int current, float target, float slow, float fast) {
-        return c.update(at, current, 15, target, slow, -1, CURVE, true, true, -10, fast, SETTINGS, -10, 0);
+        return c.update(at, current, 15, target, slow, -1, CURVE, true, true, -10, fast, SETTINGS, -10);
     }
     private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
 }

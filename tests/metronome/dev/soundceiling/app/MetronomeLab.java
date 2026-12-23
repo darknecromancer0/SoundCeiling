@@ -51,7 +51,7 @@ public final class MetronomeLab {
             boolean signal=r.rawPeakDbfs>-58 && r.rmsDbfs>-62;
             IndependentMediaController.Decision d=controller.update(now,current,15,target,
                     r.controlLoudnessDb,r.rawPeakDbfs,CURVE,signal,true,-10,r.momentaryDbfs,
-                    settings,REFERENCE,0);
+                    settings,REFERENCE);
             if(!d.shouldWrite || d.requestedIndex==current)return;
             if(d.requestedIndex<=0 || d.requestedIndex>15)throw new AssertionError("unbounded actuator");
             if(d.requestedIndex>current+1)throw new AssertionError("multi-step recovery");
@@ -75,7 +75,7 @@ public final class MetronomeLab {
             current=d.requestedIndex;
         }
         void finish(LoudnessMeter.Reading r) {
-            float goal=settings.effectiveTargetDb(target,r.controlLoudnessDb,REFERENCE,0);
+            float goal=settings.effectiveTargetDb(target,r.controlLoudnessDb,REFERENCE);
             quietErrorDb=Math.abs(r.controlLoudnessDb+CURVE.gainDbForIndex(current)-goal);
             quietBestErrorDb=Float.POSITIVE_INFINITY;
             for(int i=1;i<=15;i++)if(r.rawPeakDbfs+CURVE.gainDbForIndex(i)<=-10)

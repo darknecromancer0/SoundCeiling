@@ -11,7 +11,7 @@ public final class V011UserVolumeControlsTest {
         VolumeWriteTracker tracker = new VolumeWriteTracker(300);
         VolumeApplier applier = new VolumeApplier(context.audio);
         SafeVolumeController safe = new SafeVolumeController(applier, tracker, StrictSafetyState.mediaAutomation());
-        UserVolumeActionApplier writes = new UserVolumeActionApplier(applier, safe, StrictSafetyState.mediaAutomation(), 15);
+        UserVolumeActionApplier writes = new UserVolumeActionApplier(applier, safe, StrictSafetyState.mediaAutomation(), 0, 15);
         // Recorded regression: automatic4->2, then native2->3. Desired must be27->34, not20.
         context.audio.index = 3;
         UserVolumeControl.observeNativeDelta(context, 1, 15);
@@ -28,7 +28,8 @@ public final class V011UserVolumeControlsTest {
         check(!UserVolumeControl.paused(), "own gesture explicitly resumes");
         UserVolumeControl.setMaximumPercent(context, 20);
         apply(context, writes);
-        check(UserVolumeControl.percent(context) == 20, "lower maximum clamps desired setting");
+        check(UserVolumeControl.percent(context) == 40, "lower maximum must preserve desired setting");
+        check(UserVolumeControl.maximumPercent(context) == 20, "maximum is saved separately");
         UserVolumeControl.setMaximumPercent(context, 50);
         UserVolumeControl.setPercent(context, 45);
         apply(context, writes);
@@ -54,12 +55,22 @@ public final class V011UserVolumeControlsTest {
         context.pending = null;
         UserVolumeControl.setPercent(context, 20);
         check(context.pending == null, "idle settings cannot start service");
+        Context migrated = new Context();
+        migrated.audio.index = 12;
+        Prefs.initialProfile = BuiltInProfiles.safe();
+        UserVolumeControl.initialize(migrated, migrated.audio);
+        check(UserVolumeControl.percent(migrated) == 80 && UserVolumeControl.maximumPercent(migrated) == 40,
+                "migration samples native volume independently of the old safety lock");
+        migrated.audio.index = 1;
+        UserVolumeControl.initialize(migrated, migrated.audio);
+        check(UserVolumeControl.percent(migrated) == 80, "migration occurs only once");
         System.out.println("V011UserVolumeControlsTest: PASS");
     }
     static void apply(Context c, UserVolumeActionApplier applier) {
-        int nominal = UserVolumeControl.nominalIndex(c, V011IndependentVolumePureTest.CURVE);
-        applier.apply(nominal, c.pending.extras.getOrDefault(UserVolumeControl.EXTRA_LOWER, false),
-                c.pending.extras.getOrDefault(UserVolumeControl.EXTRA_RESUME, false), 1000);
+        check(c.pending != null && UserVolumeControl.ACTION_CHANGED.equals(c.pending.action),
+                "an active control sends a refresh to the service");
+        c.pending = null;
+        UserVolumeControl.applyLatestTarget(c, V011IndependentVolumePureTest.CURVE, applier, 1000);
     }
     static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
 }

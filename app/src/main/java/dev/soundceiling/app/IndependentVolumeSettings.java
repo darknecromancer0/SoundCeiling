@@ -28,14 +28,14 @@ final class IndependentVolumeSettings {
 
     /** Partial leveling preserves source dynamics relative to the fixed listening reference.
      * Scaling each frame's error instead would eventually converge to full normalization. */
-    float effectiveTargetDb(float baseTargetDb, float sourceDb, float referenceDb, float maximumTargetDb) {
+    float effectiveTargetDb(float baseTargetDb, float sourceDb, float referenceDb) {
         if (!Float.isFinite(baseTargetDb)) return Float.NaN;
         float target = baseTargetDb;
         if (strength < 1f) {
             if (!Float.isFinite(sourceDb) || !Float.isFinite(referenceDb)) return Float.NaN;
             target += (1f - strength) * (sourceDb - referenceDb);
         }
-        return Float.isFinite(maximumTargetDb) ? Math.min(target, maximumTargetDb) : target;
+        return target;
     }
 
     String encode() {

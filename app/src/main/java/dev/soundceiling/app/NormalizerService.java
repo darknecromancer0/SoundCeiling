@@ -166,7 +166,7 @@ public class NormalizerService extends Service {
                 StrictSafetyState.mediaAutomation());
         UserVolumeControl.initialize(this, audio);
         userVolumeActions = new UserVolumeActionApplier(applier, safeVolume,
-                StrictSafetyState.mediaAutomation(), controlCurve.maxIndex());
+                StrictSafetyState.mediaAutomation(), controlCurve.minIndex(), controlCurve.maxIndex());
         systemStreams = new SystemStreamController(audio);
         visualizer = new GlobalVisualizerBackend();
         optionalDsp = new OptionalDspController();
@@ -282,7 +282,7 @@ public class NormalizerService extends Service {
         resetPcmShadowState("service_epoch", true);
         startForegroundNow();
         if (UserVolumeControl.ownsMedia() && !pendingRelayRequested) {
-            userVolumeActions.applyAtStart(UserVolumeControl.nominalIndex(this, controlCurve),
+            UserVolumeControl.applyAtStart(this, controlCurve, userVolumeActions,
                     SystemClock.elapsedRealtime());
         }
         RuntimeState starting = baseState(new RuntimeState.Builder(),
@@ -795,9 +795,9 @@ public class NormalizerService extends Service {
                                 liveCaptureReference.mode(), outputMix.peakDbfs,
                                 outputMix.rmsDbfs, outputMixEvidence));
             }
+            long volumeRevision = UserVolumeControl.revision();
             int policyMaxIndex = UserVolumeControl.ownsMedia() ? UserVolumeControl.maximumIndex(this, controlCurve)
                     : controlCurve.capIndexFromPercent(hybridSnapshot.policy.maxMediaPercent);
-            long volumeRevision = UserVolumeControl.revision();
             ControlCommand command = coordinateFrame(now, current, levels,
                     signal, hybridSnapshot.policy, effectiveProfile, hybridSnapshot.sources.confidence,
                     hybridSnapshot.playback, blockRms, signal, loud.momentaryDbfs);
@@ -1074,7 +1074,10 @@ public class NormalizerService extends Service {
         try { current = audio.getStreamVolume(AudioManager.STREAM_MUSIC); }
         catch (RuntimeException e) { return safetySettings.minIndex; }
 
-        int hardMax = safetySettings.hardMax();
+        // The settings cache can lag the sliders by 250 ms. Reject an external
+        // overshoot before it is mistaken for a user delta of listening intent.
+        boolean ordinary = UserVolumeControl.ownsMedia();
+        int hardMax = ordinary ? UserVolumeControl.maximumIndex(this, controlCurve) : safetySettings.hardMax();
         VolumeWriteTracker.Observation observation = writeTracker.observe(current, now, hardMax);
         StrictSafetyState.mediaAutomation().observe(observation);
         if (UserVolumeControl.ownsMedia() && observation.previousIndex >= 0
@@ -1098,7 +1101,10 @@ public class NormalizerService extends Service {
         while (latch.shouldWrite && current > hardMax && attempts < 3) {
             int before = current;
             long writeAt = SystemClock.elapsedRealtime();
-            int applied = safeVolume.enforceHardMax(before, safetySettings, writeAt);
+            if (UserVolumeControl.relayBlocksMedia()) break;
+            int applied = ordinary
+                    ? UserVolumeControl.enforceMaximum(this, controlCurve, userVolumeActions, writeAt)
+                    : safeVolume.enforceHardMax(before, safetySettings, writeAt);
             attempts++;
             DiagnosticLog.event("hard_cap_latch_write", "attempt=" + attempts
                     + " observed=" + before + " target=" + hardMax + " applied=" + applied);
@@ -1234,25 +1240,25 @@ public class NormalizerService extends Service {
             userVolumeTarget.observe(now, source, validSource);
             frame.effectivePolicy(policy.resolutionReason, policy.sourceControlEnabled,
                     policy.allowAutomaticRaise && userVolumeTarget.ready());
-            // The visible maximum bounds both the listening target and Media.
-            int desired = UserVolumeControl.percent(this);
+            // A physical ceiling can prevent reaching the goal. It never redefines that goal.
+            UserVolumeLevels own = UserVolumeControl.levels(this);
+            int desired = own.desiredPercent;
             float target = userVolumeTarget.targetDb(controlCurve, desired);
             frame.independentUserVolume(target, desired == 0);
-            frame.independentVolumeReference(userVolumeTarget.referenceDb(),
-                    userVolumeTarget.targetDb(controlCurve, UserVolumeControl.maximumPercent(this)));
+            frame.independentVolumeReference(userVolumeTarget.referenceDb());
+            frame.hardMediaCeilingIndex(own.maximumIndex(controlCurve));
             frame.independentAttackLoudnessDb(attackLoudnessDb);
             IndependentVolumeSettings dynamics = IndependentVolumePrefs.current(this);
             frame.independentDynamics(dynamics);
             if (now - lastUserVolumeTargetLog >= 1000L) {
                 lastUserVolumeTargetLog = now;
                 DiagnosticLog.event("user_volume_target", "desiredPercent=" + desired
-                        + " maximum=" + UserVolumeControl.maximumPercent(this)
-                        + " physicalHardMaximum=" + UserVolumeControl.maximumIndex(this, controlCurve)
+                        + " maximum=" + own.maximumPercent
+                        + " physicalHardMaximum=" + own.maximumIndex(controlCurve)
                         + " referenceDb=" + userVolumeTarget.referenceDb() + " targetDb=" + target
                         + " physical=" + current + " sourceDb=" + source
                         + " effectiveTargetDb=" + dynamics.effectiveTargetDb(target, source,
-                                userVolumeTarget.referenceDb(), userVolumeTarget.targetDb(controlCurve,
-                                        UserVolumeControl.maximumPercent(this)))
+                                userVolumeTarget.referenceDb())
                         + " estimatedOutputDb=" + (source + controlCurve.gainDbForIndex(current))
                         + " mediaCorrectionDb=" + (controlCurve.gainDbForIndex(current)
                                 - (target - userVolumeTarget.referenceDb()))
@@ -1296,18 +1302,12 @@ public class NormalizerService extends Service {
 
     private int applyCoordinatorCommand(ControlCommand command, int current, SafetySettings settings,
             int effectiveMax, boolean autoMuteEnabled, long now, long volumeRevision) {
-        if (UserVolumeControl.ownsMedia() && command != null
-                && command.kind() == ControlCommand.Kind.MEDIA_INDEX) {
+        if (command != null && command.kind() == ControlCommand.Kind.MEDIA_INDEX) {
             // Keep the existing session-gate -> target -> Media-authority lock order.
             return sessionGate.callIfCurrent(currentSessionToken(),
                     () -> UserVolumeControl.forRevision(volumeRevision, () -> applyCoordinatorCommandCurrent(
                             command, current, settings, effectiveMax, autoMuteEnabled, now), current), current);
         }
-        return applyCoordinatorCommand(command, current, settings, effectiveMax, autoMuteEnabled, now);
-    }
-
-    private int applyCoordinatorCommand(ControlCommand command, int current, SafetySettings settings,
-                                        int effectiveMax, boolean autoMuteEnabled, long now) {
         return sessionGate.callIfCurrent(currentSessionToken(),
                 () -> applyCoordinatorCommandCurrent(command, current, settings,
                         effectiveMax, autoMuteEnabled, now), current);
@@ -1336,10 +1336,17 @@ public class NormalizerService extends Service {
             }
             return current;
         }
+        if (UserVolumeControl.relayBlocksMedia()) return current;
         int target = command.mediaIndex();
         if (UserVolumeControl.ownsMedia()) {
             // Re-read under the target revision lock, not the 250 ms settings cache.
             int maximum = UserVolumeControl.maximumIndex(this, controlCurve);
+            if (command.provenance() == ControlCommand.Provenance.HARD_CAP) {
+                return userVolumeActions.enforceMaximum(maximum, now);
+            }
+            if (command.provenance() == ControlCommand.Provenance.QUIET_NOW) {
+                current = applier.readIndex();
+            }
             settings = new SafetySettings(controlCurve.minIndex(), controlCurve.maxIndex(),
                     true, maximum, controlCurve.minIndex(), settings.recoveryIntervalMs);
             effectiveMax = Math.min(effectiveMax, maximum);
@@ -1418,6 +1425,7 @@ public class NormalizerService extends Service {
 
     private void quietNow() {
         unexpectedZeroThisPoll = false;
+        long volumeRevision = UserVolumeControl.revision();
         long now = SystemClock.elapsedRealtime();
         refreshControlSettings(now, false);
         int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
@@ -1431,7 +1439,7 @@ public class NormalizerService extends Service {
                         .observation(NormalizerControlCoordinator.VolumeObservation.APP_ACK,
                                 VolumeWriteOrigin.QUIET_NOW)
                         .build());
-        int applied = applyCoordinatorCommand(quietCommand, current, quietSettings, quiet, false, now);
+        int applied = applyCoordinatorCommand(quietCommand, current, quietSettings, quiet, false, now, volumeRevision);
         if (applied < current) {
             DiagnosticLog.event("quiet_now_applied", "origin=QUIET_NOW from=" + current
                     + " to=" + applied + " authority=unchanged");
@@ -1464,8 +1472,7 @@ public class NormalizerService extends Service {
             float target = controlCoordinator.runtimeTargetLowerDb();
             float routeGain = controlCurve.gainDbForIndex(applied);
             float effectiveTarget = IndependentVolumePrefs.current(this).effectiveTargetDb(target,
-                    loud.controlLoudnessDb, userVolumeTarget.referenceDb(),
-                    userVolumeTarget.targetDb(controlCurve, UserVolumeControl.maximumPercent(this)));
+                    loud.controlLoudnessDb, userVolumeTarget.referenceDb());
             builder.independentVolume(loud.controlLoudnessDb + routeGain, target, effectiveTarget,
                     routeGain - (target - userVolumeTarget.referenceDb()));
         }
@@ -2259,8 +2266,8 @@ public class NormalizerService extends Service {
     private void restoreIndependentNominal() {
         if (userVolumeActions == null || controlCurve == null) return;
         try {
-            int applied = userVolumeActions.restoreNominalAtStop(
-                    UserVolumeControl.nominalIndex(this, controlCurve), SystemClock.elapsedRealtime());
+            int applied = UserVolumeControl.restoreAtStop(this, controlCurve, userVolumeActions,
+                    SystemClock.elapsedRealtime());
             DiagnosticLog.event("user_volume_release", "media=" + applied);
         } catch (RuntimeException error) {
             DiagnosticLog.event("user_volume_release", "error=" + error.getClass().getSimpleName());

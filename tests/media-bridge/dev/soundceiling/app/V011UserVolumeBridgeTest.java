@@ -13,7 +13,7 @@ public final class V011UserVolumeBridgeTest {
         authority.start();
         VolumeApplier applier = new VolumeApplier(audio);
         SafeVolumeController safe = new SafeVolumeController(applier, tracker, authority);
-        UserVolumeActionApplier user = new UserVolumeActionApplier(applier, safe, authority, 15);
+        UserVolumeActionApplier user = new UserVolumeActionApplier(applier, safe, authority, 0, 15);
         NormalizerControlCoordinator coordinator = new NormalizerControlCoordinator();
         SafetySettings physical = new SafetySettings(0, 15, false, 15, 0, 100);
         for (int at = 0; at < 3500; at += 20) {
@@ -32,28 +32,28 @@ public final class V011UserVolumeBridgeTest {
         }
         check(audio.index > 4, "real Android write bridge must lift quiet material past old cap 4");
         int boosted = audio.index;
-        user.apply(3, true, false, 4000);
+        user.apply(3, 15, false, 4000);
         check(audio.index == boosted && authority.allowsWrites(), "Down no longer has a separate physical step or pause");
         authority.observe(tracker.observe(audio.index, 4020, 15));
         authority.pause("media_auto_paused_by_user");
-        user.apply(4, false, true, 4100);
+        user.apply(4, 15, true, 4100);
         check(authority.allowsWrites(), "Up/Continue clears latch without capture restart");
-        user.apply(0, true, true, 4200);
+        user.apply(0, 15, true, 4200);
         check(audio.index == 0, "own zero reaches actual mute");
         authority.observe(tracker.observe(0, 4220, 15));
-        user.apply(1, false, true, 4300);
+        user.apply(1, 15, true, 4300);
         check(audio.index == 1 && authority.allowsWrites(), "explicit own Up can leave zero");
         audio.index = 10; tracker.observeInitial(10);
         authority.stop();
-        user.restoreNominalAtStop(4, 4400);
+        user.restoreNominalAtStop(4, 15, 4400);
         check(audio.index == 4, "Stop does not leave boosted Media at 10");
         audio.index = 2; tracker.observeInitial(2);
-        user.restoreNominalAtStop(4, 4500);
+        user.restoreNominalAtStop(4, 15, 4500);
         check(audio.index == 2, "Stop restoration never raises user-lowered Media");
         authority.start();
-        user.applyAtStart(0, 4600);
+        user.applyAtStart(0, 15, 4600);
         check(audio.index == 0, "start with saved own zero must mute physical Media");
-        user.applyAtStart(4, 4700);
+        user.applyAtStart(4, 15, 4700);
         check(audio.index == 0, "ordinary Start respects existing native mute");
         System.out.println("V011UserVolumeBridgeTest: PASS");
     }

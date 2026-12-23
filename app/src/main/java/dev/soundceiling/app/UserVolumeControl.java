@@ -9,41 +9,53 @@ import java.util.function.IntSupplier;
 /** User intent shared by the in-app card, Accessibility panel and ordinary capture service. */
 final class UserVolumeControl {
     static final String ACTION_CHANGED = "dev.soundceiling.app.USER_VOLUME_CHANGED";
-    static final String EXTRA_RESUME = "user_volume_resume";
-    static final String EXTRA_LOWER = "user_volume_lower";
     private static final String VOLUME = "independent_user_volume_percent";
     private static final String MAXIMUM = "independent_user_volume_maximum";
     private static final Object TARGET_LOCK = new Object();
     private static volatile long targetRevision;
+    // A service intent is a refresh, never independent authority to unmute Media.
+    private static long unmuteRevision = -1;
     private static volatile boolean engineActive;
     private static volatile boolean relayBlocksMedia;
 
-    static synchronized void initialize(Context context, AudioManager audio) {
-        SharedPreferences prefs = Prefs.get(context);
-        if (prefs.contains(VOLUME)) return;
-        int maxIndex = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-        int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
-        ControlProfile old = Prefs.currentControlProfile(context);
-        int maximum = old.safetyLockEnabled ? old.safetyLockPercent : 100;
-        int percent = Math.round(100f * current / Math.max(1, maxIndex));
-        prefs.edit().putInt(VOLUME, Math.min(percent, maximum)).putInt(MAXIMUM, maximum).apply();
+    static void initialize(Context context, AudioManager audio) {
+        synchronized (TARGET_LOCK) {
+            SharedPreferences prefs = Prefs.get(context);
+            if (prefs.contains(VOLUME)) return;
+            int min = audio.getStreamMinVolume(AudioManager.STREAM_MUSIC);
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int current = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            ControlProfile old = Prefs.currentControlProfile(context);
+            int maximum = old.safetyLockEnabled ? old.safetyLockPercent : 100;
+            int percent = Math.round(100f * (current - min) / Math.max(1, max - min));
+            prefs.edit().putInt(VOLUME, clamp(percent)).putInt(MAXIMUM, maximum).apply();
+        }
+    }
+    static UserVolumeLevels levels(Context context) {
+        synchronized (TARGET_LOCK) {
+            ensureInitialized(context);
+            SharedPreferences prefs = Prefs.get(context);
+            return new UserVolumeLevels(prefs.getInt(VOLUME, 0), prefs.getInt(MAXIMUM, 100));
+        }
     }
     static int percent(Context context) {
-        ensureInitialized(context);
-        return Math.min(maximumPercent(context), Prefs.get(context).getInt(VOLUME, 0));
+        return levels(context).desiredPercent;
     }
     static int maximumPercent(Context context) {
-        return clamp(Prefs.get(context).getInt(MAXIMUM, 100));
+        return levels(context).maximumPercent;
     }
     static void setPercent(Context context, int value) {
-        setValue(context, value, false);
+        setValue(context, value, true);
     }
     static void setMaximumPercent(Context context, int value) {
         synchronized (TARGET_LOCK) {
-            ensureInitialized(context);
+            UserVolumeLevels old = levels(context);
             int maximum = clamp(value);
             Prefs.get(context).edit().putInt(MAXIMUM, maximum).apply();
-            setValue(context, Math.min(Prefs.get(context).getInt(VOLUME, 0), maximum), true);
+            targetRevision++;
+            DiagnosticLog.event("user_volume_limit", "from=" + old.maximumPercent + " to=" + maximum
+                    + " desiredPercent=" + old.desiredPercent + " revision=" + targetRevision);
+            requestRefresh(context);
         }
     }
     static void step(Context context, int direction) {
@@ -51,7 +63,7 @@ final class UserVolumeControl {
         int step = Math.max(1, Math.round(100f / Math.max(1,
                 audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))));
         synchronized (TARGET_LOCK) {
-            setValue(context, percent(context) + Integer.signum(direction) * step, false);
+            setValue(context, percent(context) + Integer.signum(direction) * step, true);
         }
     }
     /** Observed native movement is a delta of intent, never an absolute user target. */
@@ -59,30 +71,33 @@ final class UserVolumeControl {
         if (delta == 0 || !ownsMedia()) return;
         synchronized (TARGET_LOCK) {
             int wanted = percent(context) + Math.round(100f * delta / Math.max(1, physicalMaximum));
-            // Android already performed this physical step; do not apply another Down.
+            // Android already moved Media. Never bootstrap a native mute from this observation.
             setValue(context, wanted, false);
         }
     }
-    private static void setValue(Context context, int value, boolean maximumChange) {
+    private static void setValue(Context context, int value, boolean explicitAction) {
         synchronized (TARGET_LOCK) {
             ensureInitialized(context);
             int old = Prefs.get(context).getInt(VOLUME, 0);
-            int next = Math.min(clamp(value), maximumPercent(context));
+            int next = clamp(value);
             // A positive desired level always continues ordinary normalization. Physical
             // keys change this target, never a second, independent Media step.
             boolean resume = next > 0;
             if (ownsMedia() && !resume) StrictSafetyState.mediaAutomation().pause("media_auto_paused_user_zero");
             Prefs.get(context).edit().putInt(VOLUME, next).apply();
             targetRevision++;
-            if (ownsMedia() && resume) StrictSafetyState.mediaAutomation().resumeByUser();
+            if (ownsMedia() && resume) {
+                StrictSafetyState.mediaAutomation().resumeByUser();
+                if (explicitAction) unmuteRevision = targetRevision;
+            }
             DiagnosticLog.event("user_volume_intent", "from=" + old + " to=" + next
                     + " maximum=" + maximumPercent(context) + " resume=" + resume
-                    + " maximumChange=" + maximumChange + " revision=" + targetRevision);
-            if (ownsMedia()) {
-                context.startService(new Intent(context, NormalizerService.class).setAction(ACTION_CHANGED)
-                        .putExtra(EXTRA_RESUME, resume).putExtra(EXTRA_LOWER, false));
-            }
+                    + " explicit=" + explicitAction + " revision=" + targetRevision);
+            requestRefresh(context);
         }
+    }
+    private static void requestRefresh(Context context) {
+        if (ownsMedia()) context.startService(new Intent(context, NormalizerService.class).setAction(ACTION_CHANGED));
     }
     static long revision() { return targetRevision; }
     static int forRevision(long expected, IntSupplier action, int fallback) {
@@ -94,47 +109,77 @@ final class UserVolumeControl {
     static int applyLatestTarget(Context context, ControlVolumeCurve curve,
             UserVolumeActionApplier actions, long now) {
         synchronized (TARGET_LOCK) {
-            int nominal = nominalIndex(context, curve);
-            int maximum = maximumIndex(context, curve);
-            int current = actions.enforceMaximum(maximum, now);
-            if (maximum <= curve.minIndex() && percent(context) > 0) return current;
-            return actions.apply(nominal, false, nominal > 0 && !paused(), now);
+            if (!ownsMedia()) return actions.currentIndex();
+            UserVolumeLevels current = levels(context);
+            boolean unmute = unmuteRevision == targetRevision && !paused();
+            unmuteRevision = -1;
+            return actions.apply(current.nominalIndex(curve), current.maximumIndex(curve), unmute, now);
+        }
+    }
+    static int applyAtStart(Context context, ControlVolumeCurve curve,
+            UserVolumeActionApplier actions, long now) {
+        synchronized (TARGET_LOCK) {
+            if (!ownsMedia()) return actions.currentIndex();
+            UserVolumeLevels current = levels(context);
+            return actions.applyAtStart(current.nominalIndex(curve), current.maximumIndex(curve), now);
+        }
+    }
+    /** The overshoot latch must not use a stale settings cache or consume a pending gesture. */
+    static int enforceMaximum(Context context, ControlVolumeCurve curve,
+            UserVolumeActionApplier actions, long now) {
+        synchronized (TARGET_LOCK) {
+            if (!ownsMedia()) return actions.currentIndex();
+            return actions.enforceMaximum(maximumIndex(context, curve), now);
+        }
+    }
+    static int restoreAtStop(Context context, ControlVolumeCurve curve,
+            UserVolumeActionApplier actions, long now) {
+        synchronized (TARGET_LOCK) {
+            if (relayBlocksMedia()) return actions.currentIndex();
+            UserVolumeLevels current = levels(context);
+            return actions.restoreNominalAtStop(current.nominalIndex(curve), current.maximumIndex(curve), now);
         }
     }
     static boolean ownsMedia() {
         return engineActive && !relayBlocksMedia();
     }
     static int maximumIndex(Context context, ControlVolumeCurve curve) {
-        return curve.minIndex() + (curve.maxIndex() - curve.minIndex())
-                * maximumPercent(context) / 100;
+        return levels(context).maximumIndex(curve);
     }
     static boolean relayBlocksMedia() {
         return relayBlocksMedia || StrictSafetyState.relayKeyAuthority().ownsKeys();
     }
     // A Media-zero lease starts before Relay owns keys and can outlive its renderer.
-    static void setRelayBlocksMedia(boolean value) { relayBlocksMedia = value; }
+    static void setRelayBlocksMedia(boolean value) {
+        synchronized (TARGET_LOCK) {
+            if (relayBlocksMedia != value) targetRevision++;
+            relayBlocksMedia = value;
+        }
+    }
     static boolean paused() { return StrictSafetyState.mediaAutomation().paused(); }
-    static void setEngineActive(boolean value) { engineActive = value; }
+    static void setEngineActive(boolean value) {
+        synchronized (TARGET_LOCK) {
+            if (engineActive != value) targetRevision++;
+            engineActive = value;
+        }
+    }
     static void pauseByUser(Context context) {
         synchronized (TARGET_LOCK) {
             if (!ownsMedia()) return;
             StrictSafetyState.mediaAutomation().pause("media_auto_paused_by_user");
             targetRevision++;
-            context.startService(new Intent(context, NormalizerService.class).setAction(ACTION_CHANGED));
+            requestRefresh(context);
         }
     }
     static void resumeByUser(Context context) {
         synchronized (TARGET_LOCK) {
             if (!ownsMedia()) return;
-            setValue(context, percent(context), false);
+            setValue(context, percent(context), true);
         }
     }
-    static int nominalIndex(Context context, ControlVolumeCurve curve) {
-        int percent = percent(context);
-        return percent == 0 ? curve.minIndex() : Math.min(maximumIndex(context, curve),
-                Math.max(curve.minIndex() + 1, curve.capIndexFromPercent(percent)));
+    private static void ensureInitialized(Context context) {
+        if (!Prefs.get(context).contains(VOLUME)) initialize(context, audio(context));
     }
-    private static void ensureInitialized(Context context) { initialize(context, audio(context)); }
     private static AudioManager audio(Context context) {
         return (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
     }

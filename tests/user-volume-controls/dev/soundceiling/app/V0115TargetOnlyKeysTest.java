@@ -10,7 +10,7 @@ public final class V0115TargetOnlyKeysTest {
         VolumeWriteTracker tracker = new VolumeWriteTracker(300);
         VolumeApplier device = new VolumeApplier(context.audio);
         SafeVolumeController safe = new SafeVolumeController(device, tracker, StrictSafetyState.mediaAutomation());
-        UserVolumeActionApplier actions = new UserVolumeActionApplier(device, safe, StrictSafetyState.mediaAutomation(), 15);
+        UserVolumeActionApplier actions = new UserVolumeActionApplier(device, safe, StrictSafetyState.mediaAutomation(), 0, 15);
         context.audio.index = 3;
         UserVolumeControl.setPercent(context, 39);
         apply(context, actions);
@@ -41,8 +41,26 @@ public final class V0115TargetOnlyKeysTest {
         check(UserVolumeControl.paused(), "an older queued slider event cannot undo a newer explicit Pause");
         UserVolumeControl.step(context, 1); apply(context, actions);
         check(!UserVolumeControl.paused(), "a newer positive key action resumes after explicit Pause");
+        int beforeLimit = UserVolumeControl.percent(context);
         UserVolumeControl.setMaximumPercent(context, 0); apply(context, actions);
         check(UserVolumeControl.paused() && context.audio.index == 0, "zero maximum also mutes");
+        check(UserVolumeControl.percent(context) == beforeLimit,
+                "zero maximum does not change the positive target");
+        check(!"media_auto_paused_user_zero".equals(StrictSafetyState.mediaAutomation().reason()),
+                "limit mute is not a user target of zero");
+        UserVolumeControl.step(context, 1); apply(context, actions);
+        check(UserVolumeControl.percent(context) == beforeLimit + 7 && context.audio.index == 0,
+                "Up edits the target even under a zero cap");
+        UserVolumeControl.setMaximumPercent(context, 40); apply(context, actions);
+        check(context.audio.index == 0, "lifting a mute limit is not an unmute gesture");
+        UserVolumeControl.resumeByUser(context); apply(context, actions);
+        check(context.audio.index == 1 && !UserVolumeControl.paused(), "Continue releases limit mute by one step");
+        UserVolumeControl.setPercent(context, 70); apply(context, actions);
+        UserVolumeControl.step(context, 1); apply(context, actions);
+        check(UserVolumeControl.percent(context) == 77 && UserVolumeControl.maximumPercent(context) == 40,
+                "key steps start at the desired level, not the cap");
+        UserVolumeControl.step(context, -1); apply(context, actions);
+        check(UserVolumeControl.percent(context) == 70 && context.audio.index == 1, "Down is target only above the cap");
         System.out.println("V0115TargetOnlyKeysTest PASS");
     }
     private static void apply(Context c, UserVolumeActionApplier a) {

@@ -2,9 +2,10 @@ package dev.soundceiling.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 final class Prefs {
+    static ControlProfile initialProfile = BuiltInProfiles.balanced().forIndependentVolume();
     static SharedPreferences get(Context c) { return c.prefs; }
     static ControlProfile currentControlProfile(Context c) {
-        return BuiltInProfiles.balanced().forIndependentVolume();
+        return initialProfile;
     }
 }
 final class StrictSafetyState {

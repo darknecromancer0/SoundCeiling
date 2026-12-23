@@ -51,13 +51,13 @@ final class IndependentMediaController {
             float loudness, float peak, ControlVolumeCurve curve, boolean active,
             boolean allowRaise, float peakCeiling, float attackLoudness, IndependentVolumeSettings settings) {
         return update(now, current, maximum, target, loudness, peak, curve, active, allowRaise,
-                peakCeiling, attackLoudness, settings, Float.NaN, Float.NaN);
+                peakCeiling, attackLoudness, settings, Float.NaN);
     }
 
     Decision update(long now, int current, int maximum, float target,
             float loudness, float peak, ControlVolumeCurve curve, boolean active,
             boolean allowRaise, float peakCeiling, float attackLoudness,
-            IndependentVolumeSettings settings, float referenceDb, float maximumTargetDb) {
+            IndependentVolumeSettings settings, float referenceDb) {
         if (settings == null) settings = IndependentVolumeSettings.DEFAULT;
         if (!Float.isFinite(target)) return hold(current, "user_volume_learning");
         if (Float.compare(previousTarget, target) != 0) reset();
@@ -77,13 +77,13 @@ final class IndependentMediaController {
             recoveryObservedAt = now;
         }
         // Dwell tracks the fixed user target above, never this audio-dependent partial goal.
-        float goal = settings.effectiveTargetDb(target, loudness, referenceDb, maximumTargetDb);
+        float goal = settings.effectiveTargetDb(target, loudness, referenceDb);
         if (!Float.isFinite(goal)) return hold(current, "user_volume_learning");
         float output = loudness + curve.gainDbForIndex(current);
         float currentError = Math.abs(output - goal);
         boolean peakViolation = peak + curve.gainDbForIndex(current) > peakCeiling;
         float attack = Float.isFinite(attackLoudness) ? Math.max(loudness, attackLoudness) : loudness;
-        float attackGoal = settings.effectiveTargetDb(target, attack, referenceDb, maximumTargetDb);
+        float attackGoal = settings.effectiveTargetDb(target, attack, referenceDb);
         float recentAttack = Float.isFinite(attackLoudness) ? rememberAttack(now, attack, settings) : Float.NaN;
         if (Float.isFinite(attackLoudness)) {
             if (quietEvidenceMs.length != curve.maxIndex() + 1) quietEvidenceMs = new long[curve.maxIndex() + 1];
@@ -154,7 +154,7 @@ final class IndependentMediaController {
             return hold(current, "user_volume_recovery_stability");
         }
         if (wantedDirection > 0 && Float.isFinite(recentAttack)) {
-            float recentGoal = settings.effectiveTargetDb(target, recentAttack, referenceDb, maximumTargetDb);
+            float recentGoal = settings.effectiveTargetDb(target, recentAttack, referenceDb);
             float recentOutput = recentAttack + curve.gainDbForIndex(next);
             if (recentOutput > recentGoal + settings.toleranceDb
                     && Math.abs(recentOutput - recentGoal)

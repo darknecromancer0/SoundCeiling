@@ -50,7 +50,7 @@ public final class NormalizerControlCoordinator {
         private final boolean independentUserVolume;
         private final float userVolumeTargetDb;
         private final float independentAttackLoudnessDb;
-        private final float independentReferenceDb, independentMaximumTargetDb;
+        private final float independentReferenceDb;
         private final IndependentVolumeSettings independentDynamics;
         private final boolean userVolumeMuted;
 
@@ -100,7 +100,6 @@ public final class NormalizerControlCoordinator {
             userVolumeTargetDb = b.userVolumeTargetDb;
             independentAttackLoudnessDb = b.independentAttackLoudnessDb;
             independentReferenceDb = b.independentReferenceDb;
-            independentMaximumTargetDb = b.independentMaximumTargetDb;
             independentDynamics = b.independentDynamics;
             userVolumeMuted = b.userVolumeMuted;
         }
@@ -143,7 +142,7 @@ public final class NormalizerControlCoordinator {
             private boolean independentUserVolume;
             private float userVolumeTargetDb = Float.NaN;
             private float independentAttackLoudnessDb = Float.NaN;
-            private float independentReferenceDb = Float.NaN, independentMaximumTargetDb = Float.NaN;
+            private float independentReferenceDb = Float.NaN;
             private IndependentVolumeSettings independentDynamics = IndependentVolumeSettings.DEFAULT;
             private boolean userVolumeMuted;
 
@@ -210,8 +209,8 @@ public final class NormalizerControlCoordinator {
                 independentDynamics = value == null ? IndependentVolumeSettings.DEFAULT : value;
                 return this;
             }
-            public Builder independentVolumeReference(float referenceDb, float maximumTargetDb) {
-                independentReferenceDb = referenceDb; independentMaximumTargetDb = maximumTargetDb;
+            public Builder independentVolumeReference(float referenceDb) {
+                independentReferenceDb = referenceDb;
                 return this;
             }
             public Frame build() { return new Frame(this); }
@@ -374,7 +373,7 @@ public final class NormalizerControlCoordinator {
             // A correlation-based live reference is telemetry, not permission to reinterpret it.
             float source = frame.outputLevels.sourceLoudnessDb;
             float correction = frame.independentDynamics.effectiveTargetDb(frame.userVolumeTargetDb,
-                    source, frame.independentReferenceDb, frame.independentMaximumTargetDb)
+                    source, frame.independentReferenceDb)
                     - source - frame.mediaGainDb;
             if (!Float.isFinite(correction)) correction = 0f;
             String blocked = frame.userVolumeMuted ? "user_volume_muted"
@@ -396,7 +395,7 @@ public final class NormalizerControlCoordinator {
                     programActive && frame.rawProgramActive && frame.playbackEndpointActive,
                     allowsPositiveControl(frame), frame.hardPeakCeilingDbfs,
                     frame.independentAttackLoudnessDb, frame.independentDynamics,
-                    frame.independentReferenceDb, frame.independentMaximumTargetDb);
+                    frame.independentReferenceDb);
             return record(decision.shouldWrite ? ControlCommand.mediaIndex(decision.requestedIndex,
                             decision.reason, ControlCommand.Provenance.AUTO_MEDIA)
                     : ControlCommand.none(decision.reason), correction, frame, programActive,

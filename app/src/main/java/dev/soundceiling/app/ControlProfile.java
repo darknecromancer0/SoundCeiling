@@ -60,7 +60,7 @@ final class ControlProfile {
                 recoveryIntervalMs);
     }
 
-    /** Own target carries the user's maximum; physical Media is the ordinary PCM actuator. */
+    /** The ordinary actuator has its own Media limit, separate from the listening target. */
     ControlProfile forIndependentVolume() {
         return new ControlProfile(0, 100, false, 100, quietIndex, normalizationPreset,
                 targetLoudness, toleranceLu, normalizationStrength, downwardAttackMs,
