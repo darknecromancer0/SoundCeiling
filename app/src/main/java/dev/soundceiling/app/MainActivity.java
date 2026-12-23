@@ -39,6 +39,7 @@ private ToneController.Result lastCalibrationResult;
 private final CalibrationToneStateMachine toneStateMachine = new CalibrationToneStateMachine();
 private ToneController.Kind pendingToneKind;
 private boolean pendingRelayProjection;
+private boolean pendingFallback;
 private int nextStartRequestCode = 200;
 private int pendingStartRequestCode;
 private int pendingRecordRequestCode;
@@ -67,7 +68,11 @@ pendingStartRequestCode = savedInstanceState.getInt("pending_start_request_code"
 pendingRecordRequestCode = savedInstanceState.getInt("pending_record_request_code", 0);
 pendingProjectionRequestCode = savedInstanceState.getInt("pending_projection_request_code", 0);
 pendingAccessibilitySetup = savedInstanceState.getBoolean("pending_accessibility_setup", false);
+pendingFallback = savedInstanceState.getBoolean("pending_fallback", false);
 externalStartActivityPending = savedInstanceState.getBoolean("external_start_activity_pending", false);
+// A dismissed local dialog must never turn into an orphaned Start or an implicit grant.
+if (pendingRecordRequestCode == 0 && pendingProjectionRequestCode == 0
+        && !pendingAccessibilitySetup) cancelPendingStart();
 }
 audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 if (new RelayRecoveryStore(this).hasPending()) {
@@ -82,7 +87,6 @@ setContentView(buildShell());
 navigate(ACTION_ADVANCED.equals(getIntent().getAction()) ? AppDestination.ADVANCED
         : AppDestination.fromPreference(Prefs.uiMode(this)));
 if (ACTION_ADVANCED.equals(getIntent().getAction())) getIntent().setAction(null);
-maybeRequestNotificationPermission();
 }
 static void openAdvanced(Context context) {
 context.startActivity(new Intent(context, MainActivity.class).setAction(ACTION_ADVANCED)
@@ -124,6 +128,7 @@ LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 drawer = new DrawerLayoutController(this, main, new DrawerLayoutController.Listener() {
 @Override public void onNavigate(AppDestination destination) { navigate(destination); }
 @Override public void onOpenLogs() { LogAccess.openFolder(MainActivity.this); }
+@Override public void onNotificationSettings() { showNotificationChoice(); }
 @Override public void onShareLatestLog() { LogAccess.shareLatest(MainActivity.this); }
 });
 menu.setOnClickListener(v -> drawer.open());
@@ -238,10 +243,6 @@ cancelPendingStart();
 return;
 }
 }
-if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-requestRecordPermission();
-return;
-}
 showProjectionExplanation();
 }
 private void quietNow() {
@@ -285,11 +286,6 @@ continueRelayStart();
 }
 private void continueRelayStart() {
 if (pendingStartRequestCode == 0 || !pendingRelayProjection) return;
-if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-!= PackageManager.PERMISSION_GRANTED) {
-requestRecordPermission();
-return;
-}
 showProjectionExplanation();
 }
 @Override public void onAcceptProbe(long epoch) {
@@ -489,33 +485,60 @@ DiagnosticLog.event("calibration_deleted", "route=" + DeviceDetector.label(devic
 Toast.makeText(this, "Профиль удалён.", Toast.LENGTH_SHORT).show();
 }
 private void showProjectionExplanation() {
-final int request = pendingStartRequestCode;
-if (!pendingStartMatches(request)) return;
-boolean relay = pendingRelayProjection;
-AlertDialog.Builder builder = new AlertDialog.Builder(this)
-.setTitle(relay ? "Экспериментальный Accessibility Relay" : "Точный анализ воспроизведения")
-.setMessage(relay
-? "Разрешённый playback PCM обрабатывается только локально и не сохраняется. "
-+ "Во время Relay original Samsung Media временно устанавливается в 0, а обработанный звук "
-+ "идёт через отдельный Accessibility output. Первая полевая версия поддерживает только "
-+ "встроенный динамик.\n\nСначала прозвучит не более пяти секунд очень тихой пробы. "
-+ "Если слышны эхо, громкий скачок или сломанный звук — сразу выбери отказ.\n\n"
-+ "Android покажет системное окно MediaProjection только если точный PCM ещё не запущен."
-: "Android покажет системное окно разрешения, похожее на запись или трансляцию экрана. "
-+ "Это нужно потому, что AudioPlaybackCapture авторизуется через MediaProjection.\n\n"
-+ "SoundCeiling использует только PCM воспроизводимого аудио для измерения громкости. "
-+ "SoundCeiling не записывает видео экрана.")
-.setPositiveButton("Продолжить", (dialog, which) -> {
-if (pendingStartMatches(request)) requestProjection();
-});
-if (relay) {
-builder.setNegativeButton("Отмена", (dialog, which) -> cancelPendingStart());
-} else {
-builder.setNegativeButton("Safe fallback", (dialog, which) -> {
-if (pendingStartMatches(request)) startFastFallback();
-});
+    final int request = pendingStartRequestCode;
+    if (!pendingStartMatches(request)) return;
+    boolean relay = pendingRelayProjection;
+    String audio = "Для анализа воспроизводимого звука Android запрашивает запись аудио. "
+            + "SoundCeiling измеряет звук приложений на устройстве. Микрофон не используется, "
+            + "аудио в журнал не записывается.\n\n";
+    AlertDialog.Builder builder = new AlertDialog.Builder(this)
+            .setTitle(relay ? "Экспериментальный Accessibility Relay" : "Анализ воспроизводимого звука")
+            .setMessage(audio + (relay
+                    ? "Во время Relay original Samsung Media временно устанавливается в 0, а обработанный звук "
+                    + "идёт через отдельный Accessibility output. Поддерживается только встроенный динамик.\n\n"
+                    + "Сначала прозвучит не более пяти секунд очень тихой пробы. "
+                    + "При эхо или резком скачке громкости отклоните пробу.\n\n"
+                    + "Android запросит доступ к захвату, если точный PCM ещё не запущен."
+                    : "Затем откроется окно трансляции. Оно нужно и для доступа к звуку. "
+                    + "SoundCeiling не записывает видео экрана. Некоторые приложения запрещают захват.\n\n"
+                    + "При отказе настройки сохранятся. Прекратить анализ можно кнопкой «Остановить»."))
+            .setPositiveButton("Продолжить", (dialog, which) -> requestAudioForMode(request, false))
+            .setNegativeButton("Не сейчас", (dialog, which) -> cancelPendingStart());
+    if (!relay) {
+        builder.setNeutralButton("Другой режим", (dialog, which) -> showFallbackExplanation(request));
+    }
+    startDialog = builder.setOnCancelListener(dialog -> cancelPendingStart()).show();
 }
-startDialog = builder.setOnCancelListener(dialog -> cancelPendingStart()).show();
+
+private void showFallbackExplanation(int request) {
+    if (!pendingStartMatches(request) || pendingRelayProjection) return;
+    startDialog = new AlertDialog.Builder(this)
+            .setTitle("Ограниченный режим")
+            .setMessage("Android запросит запись аудио для измерения общего выхода без микрофона. "
+                    + "Если такой измеритель недоступен, останется только системная защита.\n\n"
+                    + "В этом режиме нет точного выравнивания по плееру. Цель и максимум обычного режима "
+                    + "здесь не действуют. Остановить службу можно в приложении.")
+            .setNegativeButton("Отмена", (dialog, which) -> cancelPendingStart())
+            .setPositiveButton("Запустить", (dialog, which) -> requestAudioForMode(request, true))
+            .setOnCancelListener(dialog -> cancelPendingStart()).show();
+}
+
+private void requestAudioForMode(int request, boolean fallback) {
+    if (!pendingStartMatches(request)) return;
+    pendingFallback = fallback;
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        requestRecordPermission();
+        return;
+    }
+    startAuthorizedMode(request);
+}
+
+private void startAuthorizedMode(int request) {
+    if (pendingFallback) {
+        if (pendingStartMatches(request)) startFastFallback();
+    } else {
+        if (pendingStartMatches(request)) requestProjection();
+    }
 }
 private void requestProjection() {
 if (!pendingStartMatches(pendingStartRequestCode)) return;
@@ -546,25 +569,39 @@ MediaProjectionManager manager =
 (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
 pendingProjectionRequestCode = pendingStartRequestCode;
 externalStartActivityPending = true;
-startActivityForResult(manager.createScreenCaptureIntent(), pendingProjectionRequestCode);
+try {
+    startActivityForResult(manager.createScreenCaptureIntent(), pendingProjectionRequestCode);
+} catch (RuntimeException error) {
+    cancelPendingStart();
+    Toast.makeText(this, "Android не открыл запрос доступа к воспроизводимому звуку.",
+            Toast.LENGTH_LONG).show();
+}
 }
 private void startFastFallback() {
 cancelPendingStart();
 Intent service = new Intent(this, NormalizerService.class)
 .putExtra(NormalizerService.EXTRA_FAST_ONLY, true);
-startForegroundService(service);
-Toast.makeText(this, "Точный PCM не запущен · пробую быстрый Safe fallback", Toast.LENGTH_LONG).show();
+launchService(service);
+}
+private void launchService(Intent service) {
+    try {
+        startForegroundService(service);
+    } catch (SecurityException | IllegalStateException denied) {
+        Toast.makeText(this, "Android не разрешил запуск службы. Проверьте доступ к аудио.",
+                Toast.LENGTH_LONG).show();
+    }
 }
 @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 if (requestCode == pendingRecordRequestCode && pendingStartMatches(requestCode)) {
 pendingRecordRequestCode = 0;
 externalStartActivityPending = false;
-if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-showProjectionExplanation();
+if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+startAuthorizedMode(requestCode);
 } else {
 cancelPendingStart();
-Toast.makeText(this, "Без разрешения Android не даёт Sound Ceiling читать playback-meter APIs.", Toast.LENGTH_LONG).show();
+Toast.makeText(this, "Нет доступа к аудио. Настройки сохранены.", Toast.LENGTH_LONG).show();
 }
 }
 }
@@ -573,18 +610,19 @@ super.onActivityResult(requestCode, resultCode, data);
 if (requestCode != pendingProjectionRequestCode || !pendingStartMatches(requestCode)) return;
 boolean relayRequested = pendingRelayProjection;
 cancelPendingStart();
-if (resultCode == RESULT_OK && data != null) {
+if (resultCode == RESULT_OK && data != null
+        && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
 Intent service = new Intent(this, NormalizerService.class)
 .putExtra(NormalizerService.EXTRA_RESULT_CODE, resultCode)
 .putExtra(NormalizerService.EXTRA_RESULT_DATA, data);
 if (relayRequested) {
 service.putExtra(NormalizerService.EXTRA_RELAY_REQUESTED, true);
 }
-startForegroundService(service);
+launchService(service);
 } else if (relayRequested) {
 Toast.makeText(this, "Relay не запущен: MediaProjection не разрешён.", Toast.LENGTH_LONG).show();
-} else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-startFastFallback();
+} else {
+Toast.makeText(this, "Анализ не запущен. Настройки сохранены.", Toast.LENGTH_SHORT).show();
 }
 }
 private void beginPendingStart(boolean relay) {
@@ -599,13 +637,19 @@ return request != 0 && pendingStartRequestCode == request && !isFinishing() && !
 private void requestRecordPermission() {
 pendingRecordRequestCode = pendingStartRequestCode;
 externalStartActivityPending = true;
-requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, pendingRecordRequestCode);
+try {
+    requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, pendingRecordRequestCode);
+} catch (RuntimeException error) {
+    cancelPendingStart();
+    Toast.makeText(this, "Android не открыл запрос доступа к аудио.", Toast.LENGTH_LONG).show();
+}
 }
 private void cancelPendingStart() {
 pendingStartRequestCode = 0;
 pendingRecordRequestCode = 0;
 pendingProjectionRequestCode = 0;
 pendingRelayProjection = false;
+pendingFallback = false;
 pendingAccessibilitySetup = false;
 externalStartActivityPending = false;
 if (startDialog != null) {
@@ -613,11 +657,32 @@ startDialog.dismiss();
 startDialog = null;
 }
 }
-private void maybeRequestNotificationPermission() {
-if (Build.VERSION.SDK_INT >= 33
-&& checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
-}
+private void showNotificationChoice() {
+    boolean canAsk = Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+    AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+            .setTitle("Уведомление и остановка")
+            .setMessage("Уведомление показывает, что SoundCeiling работает, и позволяет остановить его из шторки. "
+                    + "Этот доступ разрешает показывать наши уведомления. Читать чужие уведомления он не позволяет.\n\n"
+                    + "Без уведомления управление останется в приложении. Отключить показ можно в настройках Android.")
+            .setNegativeButton("Не сейчас", null)
+            .setNeutralButton("Настройки", (d, which) -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                } catch (RuntimeException error) {
+                    Toast.makeText(this, "Откройте настройки уведомлений SoundCeiling в Android",
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+    if (canAsk) {
+        dialog.setPositiveButton("Включить", (d, which) -> {
+            if (Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+            }
+        });
+    }
+    startDialog = dialog.show();
 }
 @Override protected void onResume() {
 super.onResume();
@@ -641,12 +706,17 @@ outState.putInt("pending_start_request_code", pendingStartRequestCode);
 outState.putInt("pending_record_request_code", pendingRecordRequestCode);
 outState.putInt("pending_projection_request_code", pendingProjectionRequestCode);
 outState.putBoolean("pending_accessibility_setup", pendingAccessibilitySetup);
+outState.putBoolean("pending_fallback", pendingFallback);
 outState.putBoolean("external_start_activity_pending", externalStartActivityPending);
 super.onSaveInstanceState(outState);
 }
 @Override protected void onDestroy() {
 handler.removeCallbacks(uiTick);
 handler.removeCallbacks(toneStopPoll);
+if (startDialog != null) {
+    startDialog.dismiss();
+    startDialog = null;
+}
 if (pendingToneKind != null) {
 toneStateMachine.onToneError("tone_cancelled");
 restoreProtectionAfterToneIfNeeded();

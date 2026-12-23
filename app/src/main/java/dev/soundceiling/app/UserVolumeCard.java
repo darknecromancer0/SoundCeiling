@@ -132,6 +132,8 @@ final class UserVolumeCard extends LinearLayout {
                 : resumeAction ? "Продолжить" : "Пауза автогромкости");
         if (relay) {
             mode.setText("Сейчас работает Relay. Громкость меняется в карточке Relay.");
+        } else if (!owns && RuntimeStateStore.get().running) {
+            mode.setText("Ограниченный режим. Цель и максимум сохраняются для обычной автогромкости.");
         } else if (!owns) {
             mode.setText(wanted == 0 || zeroLimit
                     ? "При следующем запуске звук будет выключен."

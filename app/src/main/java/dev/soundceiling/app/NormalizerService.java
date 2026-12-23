@@ -1,5 +1,6 @@
 package dev.soundceiling.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -8,6 +9,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
@@ -265,22 +267,45 @@ public class NormalizerService extends Service {
         }
         if (workerRunning.get()) return START_NOT_STICKY;
 
+        // Returning from a system dialog is not a grant. Validate again before arming
+        // the keys or applying even a downward-only startup volume.
+        if (intent == null || !hasPlaybackPermission()) {
+            stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+        boolean limited = intent.getBooleanExtra(EXTRA_FAST_ONLY, false);
+        int code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
+        Intent data;
+        if (Build.VERSION.SDK_INT >= 33) data = intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent.class);
+        else data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
+        if (!limited && (code != Activity.RESULT_OK || data == null)) {
+            stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
+
         sessionGate.start();
         workerRunning.set(true);
         serviceGeneration = nextGeneration(serviceGeneration);
-        if (intent != null) StrictSafetyState.mediaAutomation().start();
+        StrictSafetyState.mediaAutomation().start();
 
-        fastOnlyMode = intent != null
-                && intent.getBooleanExtra(EXTRA_FAST_ONLY, false);
-        pendingRelayRequested = intent != null
-                && intent.getBooleanExtra(EXTRA_RELAY_REQUESTED, false);
+        fastOnlyMode = limited;
+        pendingRelayRequested = !limited && intent.getBooleanExtra(EXTRA_RELAY_REQUESTED, false);
+        try {
+            // Android requires a foreground service before exchanging the grant.
+            // A rejected/expired token must not arm the keys or touch the current Media level.
+            startForegroundNow();
+            if (!limited) bindProjection(code, data);
+        } catch (RuntimeException denied) {
+            DiagnosticLog.event("service_start_error", "errorClass=" + denied.getClass().getSimpleName());
+            stopSafe("Не удалось запустить службу. Проверьте разрешения и повторите запуск.", true);
+            return START_NOT_STICKY;
+        }
         UserVolumeControl.setEngineActive(!fastOnlyMode);
         userVolumeTarget.reset();
         lastIndependentCaptureUid = PcmCaptureRequest.NO_TARGET_UID;
         refreshControlSettings(SystemClock.elapsedRealtime(), true);
         hybridRuntime.newEpoch();
         resetPcmShadowState("service_epoch", true);
-        startForegroundNow();
         if (UserVolumeControl.ownsMedia() && !pendingRelayRequested) {
             UserVolumeControl.applyAtStart(this, controlCurve, userVolumeActions,
                     SystemClock.elapsedRealtime());
@@ -311,38 +336,7 @@ public class NormalizerService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (intent == null) {
-            enterFallback(visualizerReady, "projection_intent_missing");
-            return START_NOT_STICKY;
-        }
-        int code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
-        Intent data;
-        if (Build.VERSION.SDK_INT >= 33) data = intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent.class);
-        else data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
-        if (code != Activity.RESULT_OK || data == null) {
-            enterFallback(visualizerReady, "projection_permission_denied");
-            return START_NOT_STICKY;
-        }
-
         try {
-            MediaProjectionManager pm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            projection = pm.getMediaProjection(code, data);
-            if (projection == null) throw new IllegalStateException("MediaProjection == null");
-            projectionGeneration = nextGeneration(projectionGeneration);
-            final long callbackProjectionGeneration = projectionGeneration;
-            projection.registerCallback(new MediaProjection.Callback() {
-                @Override public void onStop() {
-                    if (projectionGeneration != callbackProjectionGeneration
-                            || sessionGate.current() == 0L) return;
-                    projectionGeneration = nextGeneration(projectionGeneration);
-                    DiagnosticLog.event("projection_stop", "Android stopped MediaProjection");
-                    if (relayRuntime != null) {
-                        relayRuntime.abort("projection_stopped",
-                                AccessibilityRelayGate.Cleanup.RESTORE_OWNED);
-                    }
-                    if (workerRunning.get()) switchToFallback("projection_stopped");
-                }
-            }, null);
             PcmCaptureRequest request = hybridRuntime.prepareCaptureRequest();
             pcmCapture = PcmCaptureBackend.open(this, projection, request);
             lastIndependentCaptureUid = request.targetUid;
@@ -355,11 +349,34 @@ public class NormalizerService extends Service {
             startWorker(this::loopPlaybackCapture, "SoundCeilingAudio");
             DiagnosticLog.event("service_start", "mode=smart_pcm backend=" + backendStatus.label()
                     + " targetUid=" + request.targetUid);
+        } catch (SecurityException denied) {
+            stopSafe("Android не разрешил захват звука", true);
         } catch (RuntimeException e) {
             DiagnosticLog.event("service_start_error", "errorClass=" + e.getClass().getSimpleName());
-            enterFallback(visualizerReady, "projection_failed:" + e.getClass().getSimpleName());
+            stopSafe("Не удалось начать анализ звука. Повторите запуск или выберите другой режим.", true);
         }
         return START_NOT_STICKY;
+    }
+
+    private void bindProjection(int code, Intent data) {
+        MediaProjectionManager pm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        projection = pm.getMediaProjection(code, data);
+        if (projection == null) throw new IllegalStateException("MediaProjection == null");
+        projectionGeneration = nextGeneration(projectionGeneration);
+        final long callbackProjectionGeneration = projectionGeneration;
+        projection.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() {
+                if (projectionGeneration != callbackProjectionGeneration
+                        || sessionGate.current() == 0L) return;
+                projectionGeneration = nextGeneration(projectionGeneration);
+                DiagnosticLog.event("projection_stop", "Android stopped MediaProjection");
+                if (relayRuntime != null) {
+                    relayRuntime.abort("projection_stopped",
+                            AccessibilityRelayGate.Cleanup.RESTORE_OWNED);
+                }
+                if (workerRunning.get()) stopSafe("Android остановил захват звука", false);
+            }
+        }, null);
     }
 
     private int finishRelayActionIfIdle(int startId) {
@@ -367,55 +384,14 @@ public class NormalizerService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void enterFallback(boolean visualizerReady, String reason) {
-        resetPcmShadowState("fallback:" + reason, true);
-        leaveIndependentVolume();
-        fastOnlyMode = true;
-        refreshControlSettings(SystemClock.elapsedRealtime(), true);
-        backendStatus = visualizerReady
-                ? new AudioBackendStatus(AudioBackendStatus.Tier.VISUALIZER, true, reason)
-                : new AudioBackendStatus(AudioBackendStatus.Tier.MEDIA_ONLY, true, reason);
-        tryOpenLogger();
-        logGlobalDspTransport();
-        startWorker(this::loopFastGuard, "SoundCeilingFallbackGuard");
-        DiagnosticLog.event("engine_mode_switch", "to=fallback reason=" + reason);
+    private boolean hasPlaybackPermission() {
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void switchToFallback(String reason) {
-        long session = currentSessionToken();
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            lifecycleHandler.post(() -> switchToFallback(session, reason));
-            return;
-        }
-        switchToFallback(session, reason);
-    }
-
-    private void switchToFallback(long session, String reason) {
-        if (!sessionGate.isCurrent(session)) return;
-        sessionGate.start();
-        if (relayRuntime != null) {
-            relayRuntime.abort("capture_replaced",
-                    AccessibilityRelayGate.Cleanup.RESTORE_OWNED);
-        }
-        pendingRelayRequested = false;
-        resetPcmShadowState("fallback:" + reason, true);
-        if (pcmCapture != null) {
-            if (enhancedSessionDsp != null) enhancedSessionDsp.onCaptureReplaced();
-            if (optionalDsp != null) optionalDsp.onCaptureReplaced();
-            pcmCapture.close();
-            pcmCapture = null;
-            captureGeneration = nextGeneration(captureGeneration);
-        }
-        leaveIndependentVolume();
-        fastOnlyMode = true;
-        refreshControlSettings(SystemClock.elapsedRealtime(), true);
-        backendStatus = visualizer != null && visualizer.isOpen()
-                ? new AudioBackendStatus(AudioBackendStatus.Tier.VISUALIZER, true, reason)
-                : new AudioBackendStatus(AudioBackendStatus.Tier.MEDIA_ONLY, true, reason);
-        Thread previous = worker;
-        if (previous != null && previous != Thread.currentThread()) previous.interrupt();
-        startWorker(this::loopFastGuard, "SoundCeilingFallbackGuard");
-        DiagnosticLog.event("engine_mode_switch", "to=fallback reason=" + reason);
+    /** A fatal capture error must never replace the user's cap with the legacy fallback policy. */
+    private void stopAfterCaptureFailure(String reason) {
+        DiagnosticLog.event("capture_failed", "reason=" + reason);
+        requestStopForSession(currentSessionToken(), "Захват звука остановлен. Повторите запуск.", true);
     }
 
     private void startWorker(Runnable runnable, String name) {
@@ -671,13 +647,13 @@ public class NormalizerService extends Service {
             } catch (RuntimeException e) {
                 if (!currentWorkerActive()) return;
                 DiagnosticLog.event("capture_exception", "errorClass=" + e.getClass().getSimpleName());
-                switchToFallback("capture_exception:" + e.getClass().getSimpleName());
+                stopAfterCaptureFailure("capture_exception:" + e.getClass().getSimpleName());
                 return;
             }
             if (!currentWorkerActive()) return;
             if (n < 0) {
                 DiagnosticLog.event("capture_error", "code=" + n);
-                switchToFallback("capture_read_error:" + n);
+                stopAfterCaptureFailure("capture_read_error:" + n);
                 return;
             }
             if (n == 0) continue;
@@ -891,7 +867,7 @@ public class NormalizerService extends Service {
                 ? PcmCaptureRequest.mixed() : decision.request;
         if (pcmCapture != null && pcmCapture.request().equivalentTo(requested)) return true;
         if (projection == null) {
-            switchToFallback("capture_rebind_projection_missing");
+            stopAfterCaptureFailure("capture_rebind_projection_missing");
             return false;
         }
 
@@ -919,7 +895,7 @@ public class NormalizerService extends Service {
             if (!requested.targeted()) {
                 DiagnosticLog.event("capture_rebind_error", "request=mixed errorClass="
                         + targetError.getClass().getSimpleName());
-                switchToFallback("mixed_capture_rebind_failed:"
+                stopAfterCaptureFailure("mixed_capture_rebind_failed:"
                         + targetError.getClass().getSimpleName());
                 return false;
             }
@@ -937,7 +913,7 @@ public class NormalizerService extends Service {
                 logPcmDspFeasibilityOnce("capture_rebind_mixed");
                 return true;
             } catch (RuntimeException mixedError) {
-                switchToFallback("target_and_mixed_capture_failed:"
+                stopAfterCaptureFailure("target_and_mixed_capture_failed:"
                         + mixedError.getClass().getSimpleName());
                 return false;
             }
@@ -2277,10 +2253,6 @@ public class NormalizerService extends Service {
         }
     }
 
-    private void leaveIndependentVolume() {
-        if (UserVolumeControl.ownsMedia()) restoreIndependentNominal();
-        UserVolumeControl.setEngineActive(false);
-    }
 
     private void closeEngineResources(String reason) {
         if (relayRuntime != null) {

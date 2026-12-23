@@ -134,6 +134,27 @@ require "$PKG/MainActivity.java" 'private void showProjectionExplanation()'
 require "$PKG/MainActivity.java" 'SoundCeiling не записывает видео экрана'
 require "$PKG/MainActivity.java" 'if (pendingStartMatches(request)) requestProjection();'
 require "$PKG/MainActivity.java" 'if (pendingStartMatches(request)) startFastFallback();'
+fallback_mentions="$(grep -Fo 'startFastFallback()' "$PKG/MainActivity.java" | wc -l | tr -d ' ')"
+[[ "$fallback_mentions" -eq 2 ]] || { echo "Only an explicit fallback choice can start limited mode" >&2; exit 1; }
+# Losing a session must not hand Media to a different policy. A stale grant cannot even lower Media.
+reject "$PKG/NormalizerService.java" 'switchToFallback('
+reject "$PKG/NormalizerService.java" 'enterFallback('
+python - "$PKG/NormalizerService.java" <<'PY'
+from pathlib import Path
+import sys
+body = Path(sys.argv[1]).read_text(encoding="utf-8").split("int onStartCommand(", 1)[1]
+steps = ("!hasPlaybackPermission()", "code != Activity.RESULT_OK || data == null",
+         "startForegroundNow();", "if (!limited) bindProjection(code, data);",
+         "UserVolumeControl.setEngineActive(!fastOnlyMode);", "UserVolumeControl.applyAtStart(")
+positions = [body.index(step) for step in steps]
+if positions != sorted(positions):
+    raise SystemExit("Validate projection before activating ordinary controls and writing Media")
+PY
+require "$PKG/MainActivity.java" 'showFallbackExplanation(request)'
+require "$PKG/DrawerLayoutController.java" 'listener.onNotificationSettings()'
+if sed -n '/void onCreate(Bundle/,/^static void openAdvanced/p' "$PKG/MainActivity.java" | grep -Eq 'requestPermissions|maybeRequestNotificationPermission'; then
+  echo "Opening the app must not request permissions" >&2; exit 1
+fi
 projection_mentions="$(grep -Fo 'requestProjection()' "$PKG/MainActivity.java" | wc -l | tr -d ' ')"
 [[ "$projection_mentions" -eq 2 ]] || { echo "Projection consent path regressed; found $projection_mentions requestProjection() mentions" >&2; exit 1; }
 require "$PKG/SoundCeilingApplication.java" 'EqController.get(this).applySaved()'
