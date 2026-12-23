@@ -2,11 +2,9 @@ package dev.soundceiling.app;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Typeface;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
-import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -170,11 +168,8 @@ final class AdvancedModeView extends ScrollView implements RuntimeScreen {
         strictSafetyStatus = secondary("", 13);
         strictSafetyStatus.setPadding(0, dp(4), 0, dp(6));
         root.addView(strictSafetyStatus);
-        strictSafetyAccess = button("Включить Strict Safety (Accessibility)");
-        strictSafetyAccess.setOnClickListener(v -> {
-            try { getContext().startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-            catch (RuntimeException ignored) {}
-        });
+        strictSafetyAccess = button("Ползунки и кнопки громкости");
+        strictSafetyAccess.setOnClickListener(OptionalAccess::buttons);
         root.addView(strictSafetyAccess, fullButton());
         refreshStrictSafety();
         quietIndex = addSlider("Quiet Now level", HelpText.QUIET_LEVEL, 0, 100,
@@ -286,12 +281,12 @@ final class AdvancedModeView extends ScrollView implements RuntimeScreen {
         long now = android.os.SystemClock.elapsedRealtime();
         boolean keySeen = StrictSafetyState.keyEventSeenRecently(now);
         strictSafetyStatus.setText(!enabled
-                ? "Strict Safety: включите Accessibility для отдельного ползунка и кнопок громкости"
+                ? "Всплывающие ползунки выключены. Кнопками управляет система."
                 : !connected
-                ? "Strict Safety: Accessibility включён, сервис не подключён"
+                ? "Доступ разрешён. Ждём подключения службы кнопок."
                 : keySeen
-                ? "Strict Safety: события кнопок поступают · активный режим определяет их действие"
-                : "Strict Safety: подключено · ожидаются кнопки громкости");
+                ? "Служба кнопок подключена. Последнее нажатие получено."
+                : "Служба подключена. Ожидаем нажатия кнопок громкости.");
         strictSafetyAccess.setVisibility(enabled ? View.GONE : View.VISIBLE);
     }
 

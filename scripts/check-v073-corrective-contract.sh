@@ -28,6 +28,7 @@ require "$TRANSPORT" 'new DynamicsProcessing(audioSessionId)'
 require "$TRANSPORT" 'default_config_fallback'
 require "$TRANSPORT" 'initializeCandidate('
 require "$SERVICE" 'logGlobalDspTransport()'
-require "$SIMPLE" 'Разрешить распознавание источника для DSP'
+require "$SIMPLE" 'Определять активный плеер'
+reject "$SIMPLE" 'Разрешить распознавание источника для DSP'
 reject "$SIMPLE" 'Разрешить распознавание YouTube / Яндекс Музыки'
 echo "v0.7.3 corrective contract: PASS"

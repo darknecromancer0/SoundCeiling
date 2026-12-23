@@ -254,9 +254,11 @@ beginPendingStart(true);
 if (!relayAccessibilityReady()) {
 final int request = pendingStartRequestCode;
 startDialog = new AlertDialog.Builder(this)
-.setTitle("Разрешить Accessibility output")
-.setMessage("Для Relay включи службу SoundCeiling в настройках специальных возможностей Android. "
-+ "Она предоставляет отдельный аудиовыход. После возвращения запуск продолжится.")
+.setTitle("Отдельный выход для Relay")
+.setMessage("Для пробы нужна служба «" + getString(R.string.volume_accessibility_label)
++ "». Она использует кнопки громкости, сведения о системной панели и отдельный аудиовыход. "
++ "Включить или отключить её можно в специальных возможностях Android. "
++ "После подключения откроется подтверждение пробы. Без неё обычный режим остаётся доступен.")
 .setPositiveButton("Открыть настройки", (dialog, which) -> {
 if (!pendingStartMatches(request)) return;
 pendingAccessibilitySetup = true;

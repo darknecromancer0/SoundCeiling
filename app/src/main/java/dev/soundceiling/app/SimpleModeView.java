@@ -2,9 +2,7 @@ package dev.soundceiling.app;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.content.Intent;
 import android.graphics.Typeface;
-import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -76,12 +74,9 @@ final class SimpleModeView extends ScrollView implements RuntimeScreen {
         sessionDspSetupStatus = secondary("", 13);
         sessionDspSetupStatus.setPadding(0, dp(8), 0, dp(8));
         experimental.addView(sessionDspSetupStatus);
-        sourceAccess = button("Разрешить распознавание источника для DSP");
+        sourceAccess = button("Определять активный плеер");
         sourceAccess.setVisibility(View.GONE);
-        sourceAccess.setOnClickListener(v -> {
-            try { getContext().startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
-            catch (RuntimeException ignored) {}
-        });
+        sourceAccess.setOnClickListener(OptionalAccess::player);
         root.addView(sourceAccess, spaced());
         Button reset = button("Вернуть настройки по умолчанию");
         reset.setOnClickListener(v -> new AlertDialog.Builder(getContext())

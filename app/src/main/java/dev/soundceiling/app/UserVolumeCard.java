@@ -1,19 +1,16 @@
 package dev.soundceiling.app;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
-import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /** Shared ordinary-mode controls. Only UserVolumeControl changes user intent. */
 final class UserVolumeCard extends LinearLayout {
@@ -77,7 +74,7 @@ final class UserVolumeCard extends LinearLayout {
         show = button("Показать ползунок");
         show.setVisibility(compact ? GONE : VISIBLE);
         show.setOnClickListener(v -> {
-            if (!VolumeKeySafetyService.showUserVolumeOverlay()) openAccessibilitySettings(getContext());
+            if (!VolumeKeySafetyService.showUserVolumeOverlay()) OptionalAccess.buttons(v);
             interacted();
         });
         addView(show, fullButton());
@@ -158,20 +155,11 @@ final class UserVolumeCard extends LinearLayout {
             boolean enabled = StrictSafetyState.isAccessibilityServiceEnabled(getContext());
             show.setText(connected ? "Показать ползунки" : "Включить всплывающие ползунки");
             accessibility.setText(!enabled
-                    ? "Чтобы менять цель кнопками телефона и видеть ползунки поверх приложений, включите SoundCeiling Strict Safety в специальных возможностях."
+                    ? "Боковые кнопки остаются системными. Оба ползунка доступны в приложении."
                     : !connected
-                    ? "Accessibility включён, подключение ожидается. Кнопка открывает настройки службы."
-                    : "Кнопки громкости меняют цель. Панель можно открыть этой кнопкой.");
-        }
-    }
-
-    static void openAccessibilitySettings(Context context) {
-        try {
-            context.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (RuntimeException error) {
-            Toast.makeText(context, "Откройте Настройки → Специальные возможности → SoundCeiling Strict Safety",
-                    Toast.LENGTH_LONG).show();
+                    ? "Доступ разрешён. Ждём подключения службы кнопок."
+                    : owns ? "Кнопки громкости меняют цель. Панель можно открыть этой кнопкой."
+                    : "В обычном режиме боковые кнопки меняют цель после запуска.");
         }
     }
 

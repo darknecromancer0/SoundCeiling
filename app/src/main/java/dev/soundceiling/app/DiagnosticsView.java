@@ -1,9 +1,7 @@
 package dev.soundceiling.app;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.graphics.Typeface;
-import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -43,13 +41,9 @@ final class DiagnosticsView extends ScrollView implements RuntimeScreen {
 
         sourceAccess = new Button(activity);
         sourceAccess.setAllCaps(false);
-        sourceAccess.setText("Открыть доступ к активным медиасеансам");
+        sourceAccess.setText("Определять активный плеер");
         sourceAccess.setVisibility(View.GONE);
-        sourceAccess.setOnClickListener(v -> {
-            try {
-                this.activity.startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (RuntimeException ignored) {}
-        });
+        sourceAccess.setOnClickListener(OptionalAccess::player);
         root.addView(sourceAccess, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(50)));
 
         items = new LinearLayout(activity);
