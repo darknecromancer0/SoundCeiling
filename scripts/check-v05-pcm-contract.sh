@@ -7,6 +7,9 @@ REQUEST="$PKG/PcmCaptureRequest.java"
 [[ -f "$BACKEND" ]] || { echo "Missing PcmCaptureBackend.java" >&2; exit 1; }
 [[ -f "$REQUEST" ]] || { echo "Missing PcmCaptureRequest.java" >&2; exit 1; }
 grep -q 'addMatchingUid' "$BACKEND" || { echo "Targeted capture must use addMatchingUid" >&2; exit 1; }
+grep -Fq 'context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)' "$BACKEND" || {
+  echo "Recheck playback permission at initial capture and every rebind" >&2; exit 1;
+}
 for usage in 'USAGE_MEDIA' 'USAGE_GAME' 'USAGE_UNKNOWN'; do
   grep -q "$usage" "$BACKEND" || { echo "PCM backend missing $usage" >&2; exit 1; }
 done

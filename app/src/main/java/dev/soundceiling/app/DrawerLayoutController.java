@@ -7,12 +7,14 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 final class DrawerLayoutController {
     interface Listener {
         void onNavigate(AppDestination destination);
         void onOpenLogs();
+        void onNotificationSettings();
         void onShareLatestLog();
     }
 
@@ -20,7 +22,8 @@ final class DrawerLayoutController {
     private final Listener listener;
     private final FrameLayout root;
     private final View scrim;
-    private final LinearLayout panel;
+    private final ScrollView panel;
+    private final LinearLayout items;
     private boolean open;
 
     DrawerLayoutController(Activity activity, View mainContent, Listener listener) {
@@ -38,9 +41,11 @@ final class DrawerLayoutController {
         root.addView(scrim, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        panel = new LinearLayout(activity);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(18), dp(32), dp(18), dp(24));
+        panel = new ScrollView(activity);
+        items = new LinearLayout(activity);
+        items.setOrientation(LinearLayout.VERTICAL);
+        items.setPadding(dp(18), dp(32), dp(18), dp(24));
+        panel.addView(items);
         panel.setBackgroundColor(UiTheme.surface(activity));
         panel.setVisibility(View.GONE);
 
@@ -49,10 +54,11 @@ final class DrawerLayoutController {
         title.setTextSize(22);
         title.setTextColor(UiTheme.primaryText(activity));
         title.setPadding(dp(8), 0, dp(8), dp(16));
-        panel.addView(title);
+        items.addView(title);
 
-        addNav("Основное", AppDestination.SIMPLE);
-        addNav("Расширенные", AppDestination.ADVANCED);
+        addNav("Простой режим", AppDestination.SIMPLE);
+        addNav("Расширенный режим", AppDestination.ADVANCED);
+        addAction("Уведомление и остановка", () -> listener.onNotificationSettings());
         addNav("Приложения и системные звуки", AppDestination.APPS_SYSTEM);
         addNav("Профили устройств", AppDestination.DEVICE_PROFILES);
         addNav("Эквалайзер", AppDestination.EQ);
@@ -113,7 +119,7 @@ final class DrawerLayoutController {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         lp.topMargin = dp(4);
-        panel.addView(button, lp);
+        items.addView(button, lp);
     }
 
     private int dp(int value) {
