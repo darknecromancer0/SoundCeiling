@@ -60,13 +60,16 @@ final class RelayLatencyTracker {
     private long lastTrackTimestampNs = -1L;
     private long totalResolvedCount;
 
+    /** Check before handing samples to AudioTrack. No marker exists until the write succeeds. */
+    synchronized boolean canSubmit(long outputEndFrame, long captureTimestampNs) {
+        return outputEndFrame > 0L && captureTimestampNs > 0L
+                && outputEndFrame > lastOutputEndFrame
+                && captureTimestampNs > lastCaptureTimestampNs;
+    }
+
     synchronized boolean noteWrite(long outputEndFrame,
             long captureTimestampNs) {
-        if (outputEndFrame <= 0L || captureTimestampNs <= 0L
-                || outputEndFrame <= lastOutputEndFrame
-                || captureTimestampNs <= lastCaptureTimestampNs) {
-            return false;
-        }
+        if (!canSubmit(outputEndFrame, captureTimestampNs)) return false;
         lastOutputEndFrame = outputEndFrame;
         lastCaptureTimestampNs = captureTimestampNs;
         if (unresolved.size() == MAX_UNRESOLVED_MARKERS) {

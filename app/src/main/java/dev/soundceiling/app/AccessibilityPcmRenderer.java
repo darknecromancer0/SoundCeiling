@@ -224,6 +224,12 @@ final class AccessibilityPcmRenderer implements AutoCloseable {
                 || captureTimestamp.nanoTime <= 0L) {
             return failed("relay_capture_timestamp_unavailable", 0);
         }
+        // This synchronized method is the track's only writer. Reject a duplicate or
+        // regressing capture timestamp while we can still withhold the entire block.
+        long nextEndFrame = submittedFramePosition + count / CHANNEL_COUNT;
+        if (!latency.canSubmit(nextEndFrame, captureTimestamp.nanoTime)) {
+            return failed("relay_capture_timestamp_stale", 0);
+        }
         if (!RelayRendererHealthGuard.withinFinalPcmBoundary(pcm, count)) {
             return failed("relay_renderer_final_boundary_failed", 0);
         }
@@ -243,7 +249,7 @@ final class AccessibilityPcmRenderer implements AutoCloseable {
 
         long frames = written / (long) CHANNEL_COUNT;
         totalFramesWritten += frames;
-        submittedFramePosition += frames;
+        submittedFramePosition = nextEndFrame;
         long nowMs = SystemClock.elapsedRealtime();
         if (firstWriteElapsedMs <= 0L) firstWriteElapsedMs = nowMs;
         if (!latency.noteWrite(submittedFramePosition,

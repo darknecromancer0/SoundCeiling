@@ -176,10 +176,17 @@ public final class V091RelayPreflightLatencyPureTest {
         RelayLatencyTracker tracker = new RelayLatencyTracker();
         require(tracker.noteWrite(480L, 1_000_000_000L),
                 "first monotonic capture marker is accepted");
+        require(!tracker.canSubmit(960L, 1_000_000_000L), "reject duplicates before rendering");
+        require(!tracker.canSubmit(960L, 999_999_999L), "reject time reversal before rendering");
+        require(!tracker.canSubmit(480L, 1_010_000_000L), "reject repeated end frame");
+        require(tracker.canSubmit(960L, 1_010_000_000L), "accept an advancing block");
+        eq(1, tracker.stats().unresolvedCount, "preflight alone must not register a write");
         require(!tracker.noteWrite(960L, 1_000_000_000L),
                 "repeated capture time is rejected rather than silently reused");
         require(!tracker.noteWrite(480L, 1_010_000_000L),
                 "repeated output end frame is rejected");
+        require(tracker.noteWrite(960L, 1_010_000_000L), "a full write is recorded once");
+        eq(2, tracker.stats().unresolvedCount, "only committed markers remain");
     }
 
     private static void captureTimestampIsAlignedToReturnedBlock() {

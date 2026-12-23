@@ -41,6 +41,15 @@ need "$RENDERER" 'lastResolvedLatencyElapsedMs'
 need "$RENDERER" 'observation.resolvedMarkers > 0'
 need "$RENDERER" 'RelayRendererHealthGuard.latencyEvidenceFresh('
 need "$RENDERER" 'relay_capture_timestamp_stale'
+python - "$RENDERER" <<'PY'
+from pathlib import Path
+import sys
+body = Path(sys.argv[1]).read_text(encoding="utf-8").split("synchronized WriteResult write(", 1)[1]
+order = ("!latency.canSubmit(", 'return failed("relay_capture_timestamp_stale", 0)',
+         "track.write(pcm,", "if (written != count)", "latency.noteWrite(")
+if not all(item in body for item in order) or [body.index(item) for item in order] != sorted(body.index(item) for item in order):
+    raise SystemExit("Validate timestamp before AudioTrack, only commit a full write")
+PY
 need "$CAPTURE" 'AudioTimestamp.TIMEBASE_MONOTONIC'
 need "$CAPTURE" 'CaptureTimestampAligner.align('
 reject "$CAPTURE" 'USAGE_ASSISTANCE_ACCESSIBILITY'
