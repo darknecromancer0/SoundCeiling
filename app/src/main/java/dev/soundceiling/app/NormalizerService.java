@@ -642,8 +642,11 @@ public class NormalizerService extends Service {
             int n;
             PcmCaptureBackend readingCapture = sessionGate.callIfCurrent(
                     currentSessionToken(), () -> pcmCapture, null);
+            long beforeReadNs = System.nanoTime();
+            long afterReadNs;
             try {
                 n = readingCapture == null ? -1 : readingCapture.read(buffer);
+                afterReadNs = System.nanoTime();
             } catch (RuntimeException e) {
                 if (!currentWorkerActive()) return;
                 DiagnosticLog.event("capture_exception", "errorClass=" + e.getClass().getSimpleName());
@@ -658,7 +661,6 @@ public class NormalizerService extends Service {
             }
             if (n == 0) continue;
 
-            long detectedAt = SystemClock.elapsedRealtime();
             double sq = 0.0;
             int peak = 0;
             for (int i = 0; i < n; i++) {
@@ -780,14 +782,14 @@ public class NormalizerService extends Service {
             command = respectMediaPause(command);
             persistCoordinatorCeilingsIfRequested();
             boolean emergency = isSafetyCommand(command);
+            long beforeApplyNs = System.nanoTime();
             int applied = applyCoordinatorCommand(command, current, safetySettings, policyMaxIndex,
                     effectiveProfile.autoMute, now, volumeRevision);
+            long afterApplyNs = System.nanoTime();
             command = respectMediaPause(command);
             logControlSummary(now, command, applied, levels);
             String reason = command.reason();
-            long reactionLatency = command.kind() == ControlCommand.Kind.MEDIA_INDEX
-                    && applied != current
-                    ? Math.max(0L, SystemClock.elapsedRealtime() - detectedAt) : -1L;
+            long reactionLatency = -1L;
             if (applied < current) {
                 lastChange = now;
                 loudnessState.lastDownAtMs = now;
@@ -799,14 +801,20 @@ public class NormalizerService extends Service {
             if (applied > controlCurve.minIndex()) lastAppliedNonzero = applied;
 
             if (command.kind() == ControlCommand.Kind.MEDIA_INDEX && applied != current) {
+                PcmCaptureBackend.CaptureTimestamp stamp = readingCapture.latestTimestamp();
+                CaptureTiming timing = new CaptureTiming(stamp.valid ? stamp.nanoTime : 0L,
+                        beforeReadNs, afterReadNs, beforeApplyNs, afterApplyNs);
+                reactionLatency = timing.readToWriteMs;
                 DiagnosticLog.event("hybrid_control_write", String.format(Locale.US,
-                        "reason=%s actuator=%s current=%d requested=%d applied=%d min=%d max=%d hardMax=%d rawPeak=%.2f projectedPeak=%.2f controlLoudness=%.2f latencyMs=%d source=%s pcm=%s confidence=%s attackLoudness=%.2f captureToWriteMs=%d",
+                        "reason=%s actuator=%s current=%d requested=%d applied=%d min=%d max=%d hardMax=%d rawPeak=%.2f projectedPeak=%.2f controlLoudness=%.2f latencyMs=%d source=%s pcm=%s confidence=%s attackLoudness=%.2f captureToWriteMs=%d"
+                                + " readCallMs=%d captureToReadMs=%d readToApplyMs=%d applyCallMs=%d",
                         reason, command.kind(), current, command.mediaIndex(), applied,
                         safetySettings.minIndex, safetySettings.maxIndex, safetySettings.hardMax(),
                         blockPeak, levels.projectedOutputPeakDbfs, loud.controlLoudnessDb, reactionLatency,
                         sourceSummary(hybridSnapshot), hybridSnapshot.pcmState,
                         hybridSnapshot.sources.confidence, loud.momentaryDbfs,
-                        capturedBlockAgeMs(readingCapture)));
+                        timing.captureToWriteMs, timing.readCallMs, timing.captureToReadMs,
+                        timing.readToApplyMs, timing.applyCallMs));
             }
 
             float estRms = Float.NaN;
@@ -1150,13 +1158,6 @@ public class NormalizerService extends Service {
                         policy, profile, sourceEvidence, playback, transientSignalDb, transientEvidence,
                         attackLoudnessDb)),
                 ControlCommand.none("session_stopped"));
-    }
-
-    private long capturedBlockAgeMs(PcmCaptureBackend capture) {
-        if (capture == null) return -1L;
-        PcmCaptureBackend.CaptureTimestamp stamp = capture.latestTimestamp();
-        long ageNs = System.nanoTime() - stamp.nanoTime;
-        return stamp.valid && ageNs >= 0L ? ageNs / 1_000_000L : -1L;
     }
 
     private NormalizerControlCoordinator.Frame controlFrame(long now, int current,
@@ -2044,7 +2045,7 @@ public class NormalizerService extends Service {
     private void openLogger() throws IOException {
         MeasurementVolumeCurve.Snapshot m = measurementCurve.snapshot(currentDeviceType);
         String header = String.format(Locale.US,
-                "HEADER version=" + BuildConfig.VERSION_NAME + " manufacturer=%s model=%s sdk=%d route=%s backend=%s min=%d max=%d current=%d safetyLock=%s safetyIndex=%d strictSafety=%s quiet=%d preset=%s targetLoudness=%.1f tolerance=%.1f peakThreshold=%.1f manualOffsetDb=%.2f splMode=%s targetSpl=%.1f splCeiling=%.1f rawCurve=%s measuredCurve=%s controlCurve=%s",
+                "HEADER version=" + BuildConfig.VERSION_NAME + " versionCode=" + BuildConfig.VERSION_CODE + " manufacturer=%s model=%s sdk=%d route=%s backend=%s min=%d max=%d current=%d safetyLock=%s safetyIndex=%d strictSafety=%s quiet=%d preset=%s targetLoudness=%.1f tolerance=%.1f peakThreshold=%.1f manualOffsetDb=%.2f splMode=%s targetSpl=%.1f splCeiling=%.1f rawCurve=%s measuredCurve=%s controlCurve=%s",
                 clean(Build.MANUFACTURER), clean(Build.MODEL), Build.VERSION.SDK_INT,
                 clean(DeviceDetector.label(currentDevice)), clean(backendStatus.label()),
                 safetySettings.minIndex, safetySettings.maxIndex,

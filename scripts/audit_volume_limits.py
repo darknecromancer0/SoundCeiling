@@ -11,7 +11,10 @@ VERSION = "0.11.9"
 CODE = 49
 FIELDS = re.compile(r"(?:^|\s)([a-zA-Z]\w*)=([^\s]+)")
 OBSERVED = {"user_volume_target", "user_volume_limit", "user_volume_intent",
-            "volume_change", "media_auto_write", "user_volume_unmute", "service_stop"}
+            "volume_change", "media_auto_write", "user_volume_unmute", "service_stop",
+            "hybrid_control_write"}
+TIMINGS = ("captureToReadMs", "readCallMs", "readToApplyMs", "applyCallMs",
+           "latencyMs", "captureToWriteMs")
 
 
 def integer(values, key):
@@ -32,6 +35,7 @@ def pair(values, maximum="maximum"):
 
 def events(files):
     headers, unique = set(), {}
+    sessions = set()
     duplicates = 0
     for path in files:
         with path.open(encoding="utf-8-sig") as lines:
@@ -39,6 +43,8 @@ def events(files):
                 line = raw.strip()
                 if line.startswith("HEADER "):
                     headers.add(line)
+                if line.startswith("LOG_PART "):
+                    sessions.add(dict(FIELDS.findall(line))["session"])
                 if not line.startswith("EVENT "):
                     continue
                 data = dict(FIELDS.findall(line))
@@ -53,8 +59,50 @@ def events(files):
     header = dict(FIELDS.findall(headers.pop()))
     if header.get("version") != VERSION:
         raise ValueError(f"Для этой проверки нужен лог версии {VERSION}")
+    if "versionCode" in header and integer(header, "versionCode") != CODE:
+        raise ValueError(f"Для этой проверки нужна сборка {CODE}")
+    if sessions and sessions != {header.get("logSession")}:
+        raise ValueError("Части журнала относятся к разным сеансам")
     ordered = sorted(unique.values(), key=lambda row: integer(row, "t"))
     return header, ordered, duplicates
+
+
+def timing_summary(rows):
+    """Pair a PCM decision with its own successful write, never just an observed delta."""
+    buckets = {"up": [], "down": []}
+    ack = None
+    unmatched = 0
+    for row in rows:
+        code = row["code"]
+        if code in ("service_stop", "user_volume_unmute"):
+            ack = None
+        elif code == "media_auto_write":
+            ack = row if row.get("acknowledged") == "true" else None
+        elif code == "hybrid_control_write":
+            previous, ack = ack, None
+            start, end = integer(row, "current"), integer(row, "applied")
+            if (not previous or start == end
+                    or integer(row, "t") - integer(previous, "t") > 500
+                    or integer(previous, "from") != start
+                    or integer(previous, "requested") != end
+                    or integer(previous, "readback") != end
+                    or integer(row, "requested") != end):
+                unmatched += 1
+                continue
+            buckets["down" if start > end else "up"].append(row)
+
+    def stats(group, field):
+        values = sorted(integer(row, field) for row in group if row.get(field, "-1") != "-1")
+        n = len(values)
+        if not n:
+            return {"valid": 0}
+        # Nearest-rank percentiles. Keep the denominator for invalid/missing timestamps.
+        return dict(valid=n, p50=values[(50*n-1)//100], p95=values[(95*n-1)//100], max=values[-1])
+
+    result = {"unmatched": unmatched}
+    for direction, group in buckets.items():
+        result[direction] = dict(matched=len(group), **{field: stats(group, field) for field in TIMINGS})
+    return result
 
 
 def audit(files, settings=None, expect=None):
@@ -118,7 +166,7 @@ def audit(files, settings=None, expect=None):
                 flag("multi_step_raise", row)
             if code == "user_volume_unmute" and (start, end) != (low, low + 1):
                 flag("unexpected_unmute", row)
-            if integer(row, "readback") != end:
+            if integer(row, "readback") != end or row.get("acknowledged") == "false":
                 flag("unconfirmed_write", row)
         if limit is not None and (wanted > 100 or limit > 100):
             raise ValueError("Некорректная цель или максимум в журнале")
@@ -143,7 +191,7 @@ def audit(files, settings=None, expect=None):
             issues["export_observed_above_limit"] += 1
     return dict(version=VERSION, stream=[low, high], samples=dict(samples),
                 events=dict(counts), duplicates=duplicates, settings_checked=bool(settings),
-                review=dict(issues), first_elapsed_ms=first)
+                review=dict(issues), first_elapsed_ms=first, timing_ms=timing_summary(rows))
 
 
 def main():

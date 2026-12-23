@@ -78,7 +78,11 @@ require "$PKG/NormalizerService.java" '.transientSignal('
 reject "$PKG/NormalizerService.java" 'TransientAttenuationPolicy.safeTarget'
 reject "$PKG/NormalizerService.java" 'TransientAttenuationPolicy'
 reject "$PKG/NormalizerService.java" 'int extraSteps = Math.max(2,'
-require "$PKG/NormalizerService.java" 'long reactionLatency = command.kind() == ControlCommand.Kind.MEDIA_INDEX'
+# Keep both downward and upward telemetry. Stop the clock before diagnostics formatting.
+require "$PKG/NormalizerService.java" 'if (command.kind() == ControlCommand.Kind.MEDIA_INDEX && applied != current) {'
+require "$PKG/NormalizerService.java" 'reactionLatency = timing.readToWriteMs;'
+require "$PKG/NormalizerService.java" 'readCallMs=%d captureToReadMs=%d readToApplyMs=%d applyCallMs=%d'
+require "$PKG/CaptureTiming.java" 'readToWriteMs = duration(afterReadNs, afterApplyNs);'
 require "$PKG/QuietNowPolicy.java" 'return Math.min(current, quiet);'
 
 # v0.7.1 Task 9 supersedes the historical navigation copy and removes Quiet Now from Simple only.

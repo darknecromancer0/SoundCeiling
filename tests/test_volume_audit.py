@@ -65,6 +65,53 @@ class VolumeAuditTest(unittest.TestCase):
         log = self.log(TARGET, "EVENT t=25 code=user_volume_unmute from=0 requested=2 readback=2")
         self.assertEqual({"unexpected_unmute": 1, "multi_step_raise": 1}, audit([log])["review"])
 
+    def test_only_confirmed_ordinary_writes_contribute_to_timing(self):
+        ack = ("EVENT t=20 code=media_auto_write origin=NORMALIZER_DOWN "
+               "from=6 requested=3 readback=3 acknowledged=true")
+        action = ("EVENT t=21 code=hybrid_control_write reason=user_volume_fast_down "
+                  "current=6 requested=3 applied=3 latencyMs=9 captureToWriteMs=30 "
+                  "readCallMs=6 captureToReadMs=21 readToApplyMs=6 applyCallMs=2")
+        log = self.log(TARGET, ack, action, action, action.replace("t=21", "t=22"),
+                       ack.replace("t=20", "t=25"),
+                       action.replace("t=21", "t=26").replace("Ms=30", "Ms=-1").replace("Ms=21", "Ms=-1"),
+                       ack.replace("t=20", "t=30").replace("true", "false"),
+                       action.replace("t=21", "t=31"))
+        result = audit([log])
+        timing = result["timing_ms"]
+        self.assertEqual(2, timing["down"]["matched"])
+        self.assertEqual(2, timing["unmatched"])
+        self.assertEqual(1, result["duplicates"])
+        self.assertEqual({"valid": 1, "p50": 30, "p95": 30, "max": 30},
+                         timing["down"]["captureToWriteMs"])
+        self.assertEqual(2, timing["down"]["latencyMs"]["valid"])
+        self.assertEqual(6, timing["down"]["readCallMs"]["max"])
+        self.assertEqual(0, timing["up"]["matched"])
+        self.assertEqual(1, result["review"]["unconfirmed_write"])
+
+    def test_foreign_rotated_part_and_build_number_are_rejected(self):
+        first = self.log(TARGET, header=HEADER + " logSession=A")
+        part = self.folder / "part"
+        part.write_text("LOG_PART session=B part=2\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            audit([first, part])
+        with self.assertRaises(ValueError):
+            audit([self.log(TARGET, header=HEADER + " versionCode=48")])
+
+    def test_timing_is_directional_and_uses_nearest_rank(self):
+        rows = []
+        for i in range(1, 21):
+            rows.extend([f"EVENT t={i+10} code=media_auto_write origin=NORMALIZER_UP "
+                         "from=3 requested=4 readback=4 acknowledged=true",
+                         f"EVENT t={i+10} code=hybrid_control_write current=3 requested=4 "
+                         f"applied=4 latencyMs={i} captureToWriteMs=-1"])
+        rows += ["EVENT t=50 code=media_auto_write from=3 requested=4 readback=4 acknowledged=true",
+                 "EVENT t=580 code=hybrid_control_write current=3 requested=4 applied=4 latencyMs=999"]
+        timing = audit([self.log(TARGET, *rows)])["timing_ms"]
+        self.assertEqual({"valid": 20, "p50": 10, "p95": 19, "max": 20}, timing["up"]["latencyMs"])
+        self.assertEqual({"valid": 0}, timing["up"]["captureToWriteMs"])
+        self.assertEqual(1, timing["unmatched"])
+        self.assertEqual(0, timing["down"]["matched"])
+
     def test_json_version_profile_and_target_must_match(self):
         log = self.log(TARGET)
         for changes in (dict(versionCode=48), dict(encodedDynamics="different"),

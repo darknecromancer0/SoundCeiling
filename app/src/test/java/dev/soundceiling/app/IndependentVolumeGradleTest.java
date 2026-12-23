@@ -36,6 +36,25 @@ public final class IndependentVolumeGradleTest {
         V011EngineSessionGatePureTest.main(new String[0]);
     }
 
+    @Test public void captureTimingUsesTheSameMonotonicClock() {
+        // The aligned end of this block precedes the read. Never add the blocking
+        // wait to capture age again, or measure until the log is formatted.
+        CaptureTiming t = new CaptureTiming(70_000_000L, 85_000_000L,
+                91_000_000L, 97_400_000L, 100_000_000L);
+        assertEquals(6, t.readCallMs);
+        assertEquals(21, t.captureToReadMs);
+        assertEquals(6, t.readToApplyMs);
+        assertEquals(2, t.applyCallMs);
+        assertEquals(9, t.readToWriteMs);
+        assertEquals(30, t.captureToWriteMs);
+        for (long invalid : new long[] {0, -1, 92_000_000L}) {
+            t = new CaptureTiming(invalid, 85_000_000L, 91_000_000L, 97_400_000L, 100_000_000L);
+            assertEquals(-1, t.captureToReadMs);
+            assertEquals(-1, t.captureToWriteMs);
+            assertEquals(9, t.readToWriteMs);
+        }
+    }
+
     @Test public void nonZeroRouteMinimumAndFinerSteps() {
         for (int min : new int[] {0, 1, 3}) {
             for (int range : new int[] {1, 15, 25, 100, 150}) {
