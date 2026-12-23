@@ -1,5 +1,8 @@
 package dev.soundceiling.app;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioPlaybackCaptureConfiguration;
@@ -52,9 +55,13 @@ final class PcmCaptureBackend implements AutoCloseable {
         this.openedElapsedMs = SystemClock.elapsedRealtime();
     }
 
-    static PcmCaptureBackend open(MediaProjection projection, PcmCaptureRequest request) {
+    static PcmCaptureBackend open(Context context, MediaProjection projection, PcmCaptureRequest request) {
         if (projection == null) throw new IllegalArgumentException("projection == null");
         if (request == null) throw new IllegalArgumentException("request == null");
+        // Rebinding may happen long after the activity's permission check.
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw new SecurityException("Playback capture permission no longer granted");
+        }
 
         AudioPlaybackCaptureConfiguration.Builder captureBuilder =
                 new AudioPlaybackCaptureConfiguration.Builder(projection)

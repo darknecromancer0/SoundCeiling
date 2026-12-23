@@ -96,7 +96,7 @@ final class RelayOutputDomain {
             try {
                 gain = audio.getStreamVolumeDb(
                         AudioManager.STREAM_ACCESSIBILITY, index,
-                        device.getType());
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
             } catch (RuntimeException ignored) {
                 return invalid(routeKey,
                         "relay_accessibility_output_curve_invalid");

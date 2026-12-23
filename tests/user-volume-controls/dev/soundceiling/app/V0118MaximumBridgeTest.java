@@ -75,6 +75,12 @@ public final class V0118MaximumBridgeTest {
         UserVolumeControl.resumeByUser(c);
         UserVolumeControl.applyLatestTarget(c,CURVE,actions,2400);
         check(c.audio.index==1,"Continue above a low cap uses a single permitted step");
+        VolumeWriteTracker.Observation continued = tracker.observe(c.audio.index,2401,6);
+        check(continued.isTrustedAppAck()
+                && continued.writeOrigin==VolumeWriteTracker.WriteOrigin.USER_UNMUTE,
+                "an explicit unmute must not be reported as an automatic PCM raise");
+        check(safe.unmuteByUser(1,new SafetySettings(0,15,true,6,0,100),2402)==1 && c.audio.index==1,
+                "explicit unmute is only valid at the stream minimum");
         c.audio.index=0;
         UserVolumeControl.applyLatestTarget(c,CURVE,actions,2450);
         check(c.audio.index==0,"a duplicated refresh cannot replay unmute");

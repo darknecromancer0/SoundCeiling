@@ -86,11 +86,24 @@ final class SafeVolumeController {
      */
     int applyRecovery(int requestedIndex, int currentIndex, SafetySettings settings,
                       int effectiveMax, int userEnvelopeCeiling, long nowMs) {
+        return raise(requestedIndex, currentIndex, settings, effectiveMax, userEnvelopeCeiling,
+                nowMs, VolumeWriteTracker.WriteOrigin.NORMALIZER_UP);
+    }
+
+    /** Explicit continuation has the same final checks but distinct telemetry from a PCM raise. */
+    int unmuteByUser(int current, SafetySettings settings, long nowMs) {
+        if (current != settings.minIndex) return current;
+        return raise(current + 1, current, settings, settings.hardMax(), settings.hardMax(),
+                nowMs, VolumeWriteTracker.WriteOrigin.USER_UNMUTE);
+    }
+
+    private int raise(int requestedIndex, int currentIndex, SafetySettings settings,
+                      int effectiveMax, int userEnvelopeCeiling, long nowMs,
+                      VolumeWriteTracker.WriteOrigin origin) {
         int current = Math.max(0, currentIndex);
         int guarded = SafetyGuard.clampRecovery(requestedIndex, current, settings,
                 effectiveMax, userEnvelopeCeiling);
         if (guarded == current) return current;
-        VolumeWriteTracker.WriteOrigin origin = VolumeWriteTracker.WriteOrigin.NORMALIZER_UP;
         int applied = automation.executeAutomatic(current, applier::readIndex,
                 fresh -> write(guarded, fresh, nowMs, origin));
         DiagnosticLog.event("volume_change", "origin=" + origin
@@ -106,9 +119,11 @@ final class SafeVolumeController {
         writeTracker.noteAppWrite(origin, current, target, nowMs);
         int applied = applier.applyIndex(target, current);
         writeTracker.confirmAppWriteReadback(origin, current, target, applied, nowMs);
-        if (origin == VolumeWriteTracker.WriteOrigin.NORMALIZER_UP
+        boolean unmute = origin == VolumeWriteTracker.WriteOrigin.USER_UNMUTE;
+        if (unmute || origin == VolumeWriteTracker.WriteOrigin.NORMALIZER_UP
                 || origin == VolumeWriteTracker.WriteOrigin.NORMALIZER_DOWN) {
-            DiagnosticLog.event("media_auto_write", "origin=" + origin + " from=" + current
+            DiagnosticLog.event(unmute ? "user_volume_unmute" : "media_auto_write",
+                    "origin=" + origin + " from=" + current
                     + " requested=" + target + " readback=" + applied
                     + " acknowledged=" + (applied == target));
         }

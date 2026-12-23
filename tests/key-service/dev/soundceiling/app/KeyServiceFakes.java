@@ -27,8 +27,10 @@ final class ControlProfile {
  boolean safetyLockEnabled;
 }
 final class UserVolumeControl {
- static boolean owns, pause; static int steps;
+ static boolean owns, pause, relayLease; static int steps;
  static boolean ownsMedia() { return owns; }
+ static boolean relayBlocksMedia() { return relayLease; }
+ static int maximumIndex(Context c,ControlVolumeCurve curve) { return new UserVolumeLevels(70,40).maximumIndex(curve); }
  static void step(Context c,int direction) { steps+=direction; pause=false; }
  static int percent(Context c) { return 50; }
  static boolean paused() { return pause; }

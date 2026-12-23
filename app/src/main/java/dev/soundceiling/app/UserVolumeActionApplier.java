@@ -44,8 +44,7 @@ final class UserVolumeActionApplier {
         else if (unmute) authority.resumeByUser();
         if (current > physical.hardMax()) return safe.enforceHardMax(current, physical, now);
         if (unmute && physical.hardMax() > minimum && current <= minimum) {
-            return safe.applyRecovery(minimum + 1, current, physical, physical.hardMax(),
-                    physical.hardMax(), now);
+            return safe.unmuteByUser(current, physical, now);
         }
         return current;
     }

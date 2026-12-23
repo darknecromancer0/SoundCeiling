@@ -134,7 +134,9 @@ public final class VolumeKeySafetyService extends AccessibilityService {
             }
             return true;
         }
-        if (manager == null) return false;
+        // Relay's Media lease can start before, and outlive, its key authority.
+        // Do not let the legacy volume-up handler write Media in either interval.
+        if (manager == null || UserVolumeControl.relayBlocksMedia()) return false;
         StrictSafetyState.mediaAutomation().onKeyEvent(
                 event.getKeyCode(), event.getAction());
         return handleLegacyKey(manager, event);

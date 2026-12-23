@@ -22,6 +22,16 @@ public final class V0114KeyServiceBridgeTest {
   UserVolumeControl.owns=true; StrictSafetyState.mediaAutomation().start();
   StrictSafetyState.setEngineRunning(service,true);
   require(armed(service), "start arms the actual Android service flags");
+  UserVolumeControl.owns=false;
+  UserVolumeControl.relayLease=true;
+  audio.resetCalls();
+  service.onKeyEvent(key(0,24));
+  service.onKeyEvent(key(1,24));
+  require(audio.writes==0 && audio.media==6 && UserVolumeControl.steps==0,
+    "a Relay Media lease without key ownership must never fall through to the legacy Media writer");
+  UserVolumeControl.relayLease=false;
+  UserVolumeControl.owns=true;
+  require(StrictSafetyState.hardMaxIndex(service,audio)==6, "ordinary key safety reads the shared physical limit");
   require(service.onKeyEvent(key(0,24)), "ordinary Up owns intent");
   require(UserVolumeControl.steps==1 && audio.adjusts==0 && UserVolumeOverlay.shows==0,
     "key intent applies before queued window creation");

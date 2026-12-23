@@ -344,7 +344,7 @@ public class NormalizerService extends Service {
                 }
             }, null);
             PcmCaptureRequest request = hybridRuntime.prepareCaptureRequest();
-            pcmCapture = PcmCaptureBackend.open(projection, request);
+            pcmCapture = PcmCaptureBackend.open(this, projection, request);
             lastIndependentCaptureUid = request.targetUid;
             captureGeneration = nextGeneration(captureGeneration);
             backendStatus = new AudioBackendStatus(AudioBackendStatus.Tier.PLAYBACK_CAPTURE, true,
@@ -401,7 +401,7 @@ public class NormalizerService extends Service {
         resetPcmShadowState("fallback:" + reason, true);
         if (pcmCapture != null) {
             if (enhancedSessionDsp != null) enhancedSessionDsp.onCaptureReplaced();
-        if (optionalDsp != null) optionalDsp.onCaptureReplaced();
+            if (optionalDsp != null) optionalDsp.onCaptureReplaced();
             pcmCapture.close();
             pcmCapture = null;
             captureGeneration = nextGeneration(captureGeneration);
@@ -877,7 +877,7 @@ public class NormalizerService extends Service {
         }
         if (decision.action == CaptureRequestCoordinator.Action.CLOSE) {
             if (enhancedSessionDsp != null) enhancedSessionDsp.onCaptureReplaced();
-        if (optionalDsp != null) optionalDsp.onCaptureReplaced();
+            if (optionalDsp != null) optionalDsp.onCaptureReplaced();
             if (pcmCapture != null) {
                 pcmCapture.close();
                 pcmCapture = null;
@@ -905,7 +905,7 @@ public class NormalizerService extends Service {
         if (requested.targeted()) lastIndependentCaptureUid = requested.targetUid;
         resetAfterCaptureRebind(sameIndependentSource, now);
         try {
-            pcmCapture = PcmCaptureBackend.open(projection, requested);
+            pcmCapture = PcmCaptureBackend.open(this, projection, requested);
             captureGeneration = nextGeneration(captureGeneration);
             backendStatus = new AudioBackendStatus(AudioBackendStatus.Tier.PLAYBACK_CAPTURE, true,
                     requested.targeted() ? "targeted_uid_pcm_candidate" : "mixed_pcm_downward_only");
@@ -928,7 +928,7 @@ public class NormalizerService extends Service {
                     + " errorClass=" + targetError.getClass().getSimpleName());
             try {
                 PcmCaptureRequest mixed = PcmCaptureRequest.mixed();
-                pcmCapture = PcmCaptureBackend.open(projection, mixed);
+                pcmCapture = PcmCaptureBackend.open(this, projection, mixed);
                 captureGeneration = nextGeneration(captureGeneration);
                 backendStatus = new AudioBackendStatus(AudioBackendStatus.Tier.PLAYBACK_CAPTURE, true,
                         "target_open_failed_mixed_pcm");
@@ -1263,6 +1263,9 @@ public class NormalizerService extends Service {
                         + " mediaCorrectionDb=" + (controlCurve.gainDbForIndex(current)
                                 - (target - userVolumeTarget.referenceDb()))
                         + " ready=" + userVolumeTarget.ready() + " estimate=public_pcm_source"
+                        + " streamMin=" + controlCurve.minIndex() + " streamMax=" + controlCurve.maxIndex()
+                        + " sourceEvidence=" + sourceEvidence + " validSource=" + validSource
+                        + " paused=" + UserVolumeControl.paused()
                         + " dynamics=" + dynamics.encode());
             }
         }

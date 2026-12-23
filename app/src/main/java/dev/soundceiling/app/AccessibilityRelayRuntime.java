@@ -768,8 +768,9 @@ final class AccessibilityRelayRuntime implements AutoCloseable {
 
     private int initialAccessibilityIndex(int mediaIndex) {
         try {
+            // A valid RelayOutputDomain already requires the built-in speaker.
             float mediaGain = audio.getStreamVolumeDb(AudioManager.STREAM_MUSIC,
-                    mediaIndex, expectedDevice.getType());
+                    mediaIndex, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
             if (Float.isFinite(mediaGain)) {
                 int best = outputDomain.probeIndex;
                 float error = Float.POSITIVE_INFINITY;

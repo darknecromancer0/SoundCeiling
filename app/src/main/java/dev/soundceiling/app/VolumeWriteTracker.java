@@ -15,6 +15,7 @@ final class VolumeWriteTracker {
     enum WriteOrigin {
         NORMALIZER_DOWN,
         NORMALIZER_UP,
+        USER_UNMUTE,
         PEAK_EMERGENCY,
         TRANSIENT_EMERGENCY,
         HARD_CAP,
